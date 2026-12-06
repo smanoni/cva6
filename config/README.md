@@ -117,7 +117,7 @@ missing extensions, and their list in the detail of the target. Update both when
 | V | **missing**: no vector unit |  | required |
 | Zfa | **missing** |  | required |
 | Zawrs | **missing** |  | required |
-| Zimop, Zcmop | **missing** |  | required |
+| Zimop, Zcmop | supported |  | required |
 | Sstc | **missing**: no stimecmp |  | required |
 | Sscofpmf | **missing**: no counter overflow |  | required |
 | Ssnpm, Supm | **missing**: no pointer masking |  | required |

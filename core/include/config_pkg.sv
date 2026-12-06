@@ -93,6 +93,10 @@ package config_pkg;
     bit                          RVZifencei;
     // Zihpm RISC-V extension
     bit                          RVZihpm;
+    // Zimop RISC-V extension (may-be-operations)
+    bit                          RVZimop;
+    // Zcmop RISC-V extension (compressed may-be-operations), needs RVC and RVZimop
+    bit                          RVZcmop;
     // Big endian data accesses: mstatus.MBE, SBE and UBE are writable
     bit                          BigEndianEn;
     // Floating Point
@@ -347,6 +351,8 @@ package config_pkg;
     bit          RVZicntr;
     bit          RVZifencei;
     bit          RVZihpm;
+    bit          RVZimop;
+    bit          RVZcmop;
     bit          BigEndianEn;
 
     int unsigned NR_SB_ENTRIES;

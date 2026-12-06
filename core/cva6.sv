@@ -241,6 +241,8 @@ module cva6
   // coprocessor on the CV-X-IF.
   `CVA6_CFG_CHECK(rvv_cvxif, !CVA6Cfg.RVV || CVA6Cfg.CvxifEn,
                   "The vector extension (RVV) needs a CV-X-IF coprocessor (CvxifEn)")
+  `CVA6_CFG_CHECK(zcmop_c_zimop, !CVA6Cfg.RVZcmop || (CVA6Cfg.RVC && CVA6Cfg.RVZimop),
+                  "Zcmop (RVZcmop) needs C (RVC) and Zimop (RVZimop)")
 
   // -------------------
   // Pipeline

@@ -1,0 +1,24 @@
+# ------------------------------------------------------------------------------
+#   Copyright 2026 University of Bologna
+#
+#   Licensed under the Solderpad Hardware Licence, Version 2.0 (the "License");
+#   you may not use this file except in compliance with the License.
+#   SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0
+#   You may obtain a copy of the License at https://solderpad.org/licenses/
+# ------------------------------------------------------------------------------
+#   base_zimop.yaml
+#
+#   May-be-operations, for the targets with RVZimop and RVZcmop.
+#     - zimop: MOP.R.n and MOP.RR.n write 0 to rd, C.MOP.n writes no
+#       register.
+# ------------------------------------------------------------------------------
+
+zimop_test_config: &zimop_test_config
+  path_var: TESTS_PATH
+  gcc_opts: "-static -mcmodel=medany -fvisibility=hidden -nostdlib -nostartfiles -I<path_var>/custom/env"
+
+testlist:
+  - test: zimop
+    iterations: 1
+    <<: *zimop_test_config
+    asm_tests: <path_var>/custom/zimop/zimop.S

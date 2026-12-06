@@ -415,7 +415,15 @@ module compressed_decoder #(
               };
             end
 
-            if ({instr_i[12], instr_i[6:2]} == 6'b0) illegal_instr_o = 1'b1;
+            if ({instr_i[12], instr_i[6:2]} == 6'b0) begin
+              // C.MOP.n (Zcmop) is c.lui with an odd rd below x16 and a zero immediate:
+              // it does not write any register
+              if (CVA6Cfg.RVZcmop && !instr_i[11] && instr_i[7]) begin
+                instr_o = {12'b0, 5'b0, 3'b000, 5'b0, riscv::OpcodeOpImm};
+              end else begin
+                illegal_instr_o = 1'b1;
+              end
+            end
           end
 
           riscv::OpcodeC1MiscAlu: begin

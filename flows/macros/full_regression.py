@@ -189,6 +189,7 @@ TARGETS = [
 #   base_rv64_aes_issue  superscalar RV64 with ZKN
 #   base_zicbom    RVZiCbom, RVS and RVU
 #   base_zicbom_h  RVZiCbom and RVH
+#   base_zimop     RVZimop and RVZcmop
 #   base_rv64_s    RVS on RV64
 #   base_rv64_h    RVH
 #   base_rv64_zkn  ZKN on RV64
@@ -365,6 +366,7 @@ TESTLISTS = {
         "base_rv64_h_svnapot",
         "base_le",
         "base_zicbom_h",
+        "base_zimop",
         "dcache_wt",
     ],
     "profile_perf64_axi": [

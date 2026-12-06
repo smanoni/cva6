@@ -319,8 +319,15 @@ module decoder
               endcase
             end
             3'b100: begin
-              // Hypervisor load/store instructions
-              if (CVA6Cfg.RVH) begin
+              // MOP.R.n and MOP.RR.n (Zimop): write 0 to rd
+              if (CVA6Cfg.RVZimop && instr.instr[31] && instr.instr[29:28] == 2'b00 &&
+                  (instr.instr[25:22] == 4'b0111 || instr.instr[25])) begin
+                instruction_o.fu  = ALU;
+                instruction_o.op  = ariane_pkg::ADD;
+                instruction_o.rs1 = '0;
+                instruction_o.rs2 = '0;
+              end else if (CVA6Cfg.RVH) begin
+                // Hypervisor load/store instructions
                 if (instr.instr[25] != 1'b0) begin
                   instruction_o.fu = STORE;
                   imm_select = NOIMM;

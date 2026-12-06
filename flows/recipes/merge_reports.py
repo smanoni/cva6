@@ -57,6 +57,8 @@ CFG_EXTENSIONS = [
     ("ZICOND", "RVZiCond"),
     ("ZICNTR", "RVZicntr"),
     ("ZIHPM", "RVZihpm"),
+    ("ZIMOP", "RVZimop"),
+    ("ZCMOP", "RVZcmop"),
     ("ZKN", "ZKN"),
     ("A", "RVA"),
     ("B", "RVB"),

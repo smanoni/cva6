@@ -80,6 +80,14 @@
      - ``bit``
      - Zihpm RISC-V extension
 
+   * - ``RVZimop``
+     - ``bit``
+     - Zimop RISC-V extension (may-be-operations)
+
+   * - ``RVZcmop``
+     - ``bit``
+     - Zcmop RISC-V extension (compressed may-be-operations), needs RVC and RVZimop
+
    * - ``BigEndianEn``
      - ``bit``
      - Big endian data accesses: mstatus.MBE, SBE and UBE are writable

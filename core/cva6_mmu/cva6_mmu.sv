@@ -52,6 +52,7 @@ module cva6_mmu
     input logic [CVA6Cfg.VLEN-1:0] lsu_vaddr_i,  // virtual address in
     input logic [31:0] lsu_tinst_i,  // transformed instruction in
     input logic lsu_is_store_i,  // the translation is requested by a store
+    input logic lsu_is_ss_i,  // ... by a shadow stack access (Zicfiss)
     output logic csr_hs_ld_st_inst_o,  // hyp load store instruction
     // if we need to walk the page table we can't grant in the same cycle
     // Cycle 0
@@ -97,6 +98,10 @@ module cva6_mmu
     // Shared TLB is busy processing a multi-cycle flush
     output logic shared_tlb_flush_busy_o,
     input logic mbe_i,  // data endianness of the processor
+    // Zicfiss: SSE of menvcfg and henvcfg, which make pte.xwr = 010 a shadow
+    // stack page in single-stage and VS-stage page tables
+    input logic menvcfg_sse_i,
+    input logic henvcfg_sse_i,
 
     // Performance counters
     output logic             itlb_miss_o,
@@ -139,6 +144,7 @@ module cva6_mmu
   };
 
   logic iaccess_err;  // insufficient privilege to access this instruction page
+  logic i_ss_access_err;  // fetch from a shadow stack page
   logic i_g_st_access_err;  // insufficient privilege at g stage to access this instruction page
   logic daccess_err;  // insufficient privilege to access this data page
   logic canonical_addr_check;  // canonical check on the virtual address for SV39
@@ -341,6 +347,13 @@ module cva6_mmu
       .hlvx_inst_i           (hlvx_inst_i),
 
       .lsu_is_store_i   (lsu_is_store_i),
+      .lsu_is_ss_i      (CVA6Cfg.RVZicfiss && lsu_is_ss_i),
+      .menvcfg_sse_i    (menvcfg_sse_i),
+      .henvcfg_sse_i    (henvcfg_sse_i),
+      .priv_lvl_i       (priv_lvl_i),
+      .ld_st_priv_lvl_i (ld_st_priv_lvl_i),
+      .sum_i            (sum_i),
+      .vs_sum_i         (vs_sum_i),
       // PTW memory interface
       .ypb_mmu_ptw_req_o(ypb_mmu_ptw_req_o),
       .ypb_mmu_ptw_rsp_i(ypb_mmu_ptw_rsp_i),
@@ -408,6 +421,13 @@ module cva6_mmu
     (!itlb_content.x  //
     || ((priv_lvl_i == riscv::PRIV_LVL_U) && ~itlb_content.u)  //
     || ((priv_lvl_i == riscv::PRIV_LVL_S) && itlb_content.u));
+    // Zicfiss: a fetch from a shadow stack page, allowed by the U bit, raises
+    // an access fault
+    i_ss_access_err = CVA6Cfg.RVZicfiss && iaccess_err &&
+        !itlb_content.r && itlb_content.w && !itlb_content.x &&
+        ((CVA6Cfg.RVH && v_i) ? henvcfg_sse_i : menvcfg_sse_i) &&
+        !((priv_lvl_i == riscv::PRIV_LVL_U) && ~itlb_content.u) &&
+        !((priv_lvl_i == riscv::PRIV_LVL_S) && itlb_content.u);
 
     if (CVA6Cfg.RVH)
       i_g_st_access_err = fetch_areq_i.fetch_req && enable_g_translation_i &&
@@ -479,7 +499,8 @@ module cva6_mmu
           // we got an access error
         end else if (iaccess_err) begin
           // throw a page fault
-          fetch_arsp_o.fetch_exception.cause = riscv::INSTR_PAGE_FAULT;
+          fetch_arsp_o.fetch_exception.cause = i_ss_access_err ? riscv::INSTR_ACCESS_FAULT :
+                                                                 riscv::INSTR_PAGE_FAULT;
           fetch_arsp_o.fetch_exception.valid = 1'b1;
           if (CVA6Cfg.TvalEn)
             fetch_arsp_o.fetch_exception.tval = CVA6Cfg.XLEN'(fetch_areq_i.fetch_vaddr);
@@ -542,6 +563,12 @@ module cva6_mmu
   pte_cva6_t dtlb_gpte_n, dtlb_gpte_q;
   logic lsu_req_n, lsu_req_q;
   logic lsu_is_store_n, lsu_is_store_q;
+  logic lsu_is_ss_n, lsu_is_ss_q;
+  // Zicfiss: the DTLB entry is a shadow stack page, or the encoding of one
+  // that is reserved because SSE has been cleared since it was cached
+  logic d_ss_page, d_ss_reserved;
+  // S-stage and G-stage faults of the access that hits the DTLB
+  logic st_s_page_fault, st_s_access_fault, st_g_page_fault, ld_s_page_fault;
   logic dtlb_hit_n, dtlb_hit_q;
   logic [CVA6Cfg.PtLevels-2:0] dtlb_is_page_n, dtlb_is_page_q;
 
@@ -550,7 +577,8 @@ module cva6_mmu
 
   //  Registered alongside the response, see the port comment.
   assign lsu_vaddr_o = lsu_vaddr_q;
-  assign lsu_is_store_o = lsu_is_store_q;
+  // a shadow stack access needs the PMP permissions of a store
+  assign lsu_is_store_o = lsu_is_store_q || lsu_is_ss_q;
   assign lsu_hlvx_inst_o = CVA6Cfg.RVH ? hlvx_inst_q : 1'b0;
 
 
@@ -562,6 +590,7 @@ module cva6_mmu
     dtlb_pte_n = dtlb_content;
     dtlb_hit_n = dtlb_lu_hit;
     lsu_is_store_n = lsu_is_store_i;
+    lsu_is_ss_n = CVA6Cfg.RVZicfiss && lsu_is_ss_i;
     dtlb_is_page_n = dtlb_is_page;
 
     misaligned_ex_n = misaligned_ex_i;
@@ -601,6 +630,28 @@ module cva6_mmu
                           (!lsu_is_store_q && !g_load_access_ok)
       );
       dtlb_gpte_n = dtlb_g_content;
+    end
+
+    // Zicfiss: pte.xwr = 010 is a shadow stack page when SSE is set for the
+    // translation, reserved otherwise. Shadow stack accesses only reach
+    // shadow stack pages (a read-only page raises a page fault, the other
+    // ones an access fault), and only shadow stack accesses and loads reach
+    // them.
+    d_ss_page = CVA6Cfg.RVZicfiss && !dtlb_pte_q.r && dtlb_pte_q.w && !dtlb_pte_q.x &&
+        ((CVA6Cfg.RVH && ld_st_v_i) ? henvcfg_sse_i : menvcfg_sse_i);
+    d_ss_reserved = CVA6Cfg.RVZicfiss && !dtlb_pte_q.r && dtlb_pte_q.w && !d_ss_page;
+    ld_s_page_fault = daccess_err || canonical_addr_check || d_ss_reserved;
+    if (CVA6Cfg.RVZicfiss && lsu_is_ss_q) begin
+      st_s_page_fault = ld_s_page_fault ||
+          (!d_ss_page && dtlb_pte_q.r && !dtlb_pte_q.w && !dtlb_pte_q.x) ||
+          (d_ss_page && lsu_is_store_q && !dtlb_pte_q.d);
+      st_s_access_fault = !st_s_page_fault && !d_ss_page;
+      st_g_page_fault = CVA6Cfg.RVH && (d_g_st_access_err || !dtlb_gpte_q.r || !dtlb_gpte_q.w ||
+                                        (lsu_is_store_q && !dtlb_gpte_q.d));
+    end else begin
+      st_s_page_fault   = ld_s_page_fault || (!d_ss_page && (!dtlb_pte_q.w || !dtlb_pte_q.d));
+      st_s_access_fault = !st_s_page_fault && d_ss_page;
+      st_g_page_fault   = CVA6Cfg.RVH && (!dtlb_gpte_q.w || d_g_st_access_err || !dtlb_gpte_q.d);
     end
 
     lsu_paddr_o = (CVA6Cfg.PLEN)'(lsu_vaddr_q[((CVA6Cfg.PLEN > CVA6Cfg.VLEN) ? CVA6Cfg.VLEN -1: CVA6Cfg.PLEN -1 ):0]);
@@ -646,14 +697,13 @@ module cva6_mmu
         // virtual memory based exceptions are PAGE_FAULTS
         // physical memory based exceptions are ACCESS_FAULTS (PMA/PMP)
 
-        // this is a store
-        if (lsu_is_store_q) begin
+        // this is a store, or a shadow stack access
+        if (lsu_is_store_q || (CVA6Cfg.RVZicfiss && lsu_is_ss_q)) begin
           // check if the page is write-able and we are not violating privileges
           // also check if the dirty flag is set
           if (CVA6Cfg.RVH && en_ld_st_g_translation_i &&
-              !(en_ld_st_translation_i &&
-                (!dtlb_pte_q.w || daccess_err || canonical_addr_check || !dtlb_pte_q.d)) &&
-              (!dtlb_gpte_q.w || d_g_st_access_err || !dtlb_gpte_q.d)) begin
+              !(en_ld_st_translation_i && (st_s_page_fault || st_s_access_fault)) &&
+              st_g_page_fault) begin
             lsu_exception_o.cause = riscv::STORE_GUEST_PAGE_FAULT;
             lsu_exception_o.valid = 1'b1;
             if (CVA6Cfg.TvalEn)
@@ -665,7 +715,19 @@ module cva6_mmu
               lsu_exception_o.tinst = '0;
               lsu_exception_o.gva = ld_st_v_i;
             end
-          end else if ((en_ld_st_translation_i || !CVA6Cfg.RVH) && (!dtlb_pte_q.w || daccess_err || canonical_addr_check || !dtlb_pte_q.d)) begin
+          end else if ((en_ld_st_translation_i || !CVA6Cfg.RVH) && st_s_access_fault) begin
+            lsu_exception_o.cause = riscv::ST_ACCESS_FAULT;
+            lsu_exception_o.valid = 1'b1;
+            if (CVA6Cfg.TvalEn)
+              lsu_exception_o.tval = {
+                {CVA6Cfg.XLEN - CVA6Cfg.VLEN{lsu_vaddr_q[CVA6Cfg.VLEN-1]}}, lsu_vaddr_q
+              };
+            if (CVA6Cfg.RVH) begin
+              lsu_exception_o.tval2 = '0;
+              lsu_exception_o.tinst = lsu_tinst_q;
+              lsu_exception_o.gva   = ld_st_v_i;
+            end
+          end else if ((en_ld_st_translation_i || !CVA6Cfg.RVH) && st_s_page_fault) begin
             lsu_exception_o.cause = riscv::STORE_PAGE_FAULT;
             lsu_exception_o.valid = 1'b1;
             if (CVA6Cfg.TvalEn)
@@ -680,7 +742,7 @@ module cva6_mmu
           end
           // this is a load
         end else begin
-          if (CVA6Cfg.RVH && !(daccess_err || canonical_addr_check) && d_g_st_access_err) begin
+          if (CVA6Cfg.RVH && !ld_s_page_fault && d_g_st_access_err) begin
             lsu_exception_o.cause = riscv::LOAD_GUEST_PAGE_FAULT;
             lsu_exception_o.valid = 1'b1;
             if (CVA6Cfg.TvalEn)
@@ -693,7 +755,7 @@ module cva6_mmu
               lsu_exception_o.gva = ld_st_v_i;
             end
             // check for sufficient access privileges - throw a page fault if necessary
-          end else if (daccess_err || canonical_addr_check) begin
+          end else if (ld_s_page_fault) begin
             lsu_exception_o.cause = riscv::LOAD_PAGE_FAULT;
             lsu_exception_o.valid = 1'b1;
             if (CVA6Cfg.TvalEn)
@@ -705,6 +767,23 @@ module cva6_mmu
               lsu_exception_o.tinst = lsu_tinst_q;
               lsu_exception_o.gva   = ld_st_v_i;
             end
+          end
+        end
+        // shadow stack accesses need idempotent memory
+        if (CVA6Cfg.RVZicfiss && CVA6Cfg.NonIdemPotenceEn && lsu_is_ss_q &&
+            !lsu_exception_o.valid && config_pkg::is_inside_nonidempotent_regions(
+                CVA6Cfg, {{64 - CVA6Cfg.PLEN{1'b0}}, lsu_paddr_o}
+            )) begin
+          lsu_exception_o.cause = riscv::ST_ACCESS_FAULT;
+          lsu_exception_o.valid = 1'b1;
+          if (CVA6Cfg.TvalEn)
+            lsu_exception_o.tval = {
+              {CVA6Cfg.XLEN - CVA6Cfg.VLEN{lsu_vaddr_q[CVA6Cfg.VLEN-1]}}, lsu_vaddr_q
+            };
+          if (CVA6Cfg.RVH) begin
+            lsu_exception_o.tval2 = '0;
+            lsu_exception_o.tinst = lsu_tinst_q;
+            lsu_exception_o.gva   = ld_st_v_i;
           end
         end
       end else
@@ -719,7 +798,7 @@ module cva6_mmu
           // an error makes the translation valid
           lsu_valid_o = 1'b1;
           // the page table walker can only throw page faults
-          if (lsu_is_store_q) begin
+          if (lsu_is_store_q || lsu_is_ss_q) begin
             if (CVA6Cfg.RVH && ptw_error_at_g_st) begin
               lsu_exception_o.cause = riscv::STORE_GUEST_PAGE_FAULT;
               lsu_exception_o.valid = 1'b1;
@@ -777,7 +856,8 @@ module cva6_mmu
           // an error makes the translation valid
           lsu_valid_o = 1'b1;
           // Any fault of the page table walk should be based of the original access type
-          lsu_exception_o.cause = lsu_is_store_q ? riscv::ST_ACCESS_FAULT : riscv::LD_ACCESS_FAULT;
+          lsu_exception_o.cause = (lsu_is_store_q || lsu_is_ss_q) ? riscv::ST_ACCESS_FAULT :
+                                                                    riscv::LD_ACCESS_FAULT;
           lsu_exception_o.valid = 1'b1;
           if (CVA6Cfg.TvalEn)
             lsu_exception_o.tval = {
@@ -805,6 +885,7 @@ module cva6_mmu
       dtlb_gpte_q     <= '0;
       dtlb_hit_q      <= '0;
       lsu_is_store_q  <= '0;
+      lsu_is_ss_q     <= '0;
       dtlb_is_page_q  <= '0;
       lsu_tinst_q     <= '0;
       hs_ld_st_inst_q <= '0;
@@ -816,6 +897,7 @@ module cva6_mmu
       dtlb_pte_q            <= dtlb_pte_n;
       dtlb_hit_q            <= dtlb_hit_n;
       lsu_is_store_q        <= lsu_is_store_n;
+      lsu_is_ss_q           <= lsu_is_ss_n;
       dtlb_is_page_q        <= dtlb_is_page_n;
       shared_tlb_vaddr_prev <= shared_tlb_vaddr;
       fetch_vaddr_prev      <= fetch_areq_i.fetch_vaddr;

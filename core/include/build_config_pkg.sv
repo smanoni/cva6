@@ -111,6 +111,7 @@ package build_config_pkg;
     cfg.RVZimop = CVA6Cfg.RVZimop;
     cfg.RVZcmop = CVA6Cfg.RVZcmop;
     cfg.RVZicfilp = CVA6Cfg.RVZicfilp;
+    cfg.RVZicfiss = CVA6Cfg.RVZicfiss;
     cfg.NR_SB_ENTRIES = CVA6Cfg.NrScoreboardEntries;
     cfg.TRANS_ID_BITS = $clog2(CVA6Cfg.NrScoreboardEntries);
 

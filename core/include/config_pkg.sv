@@ -99,6 +99,9 @@ package config_pkg;
     bit                          RVZcmop;
     // Zicfilp RISC-V extension (control-flow integrity: landing pads)
     bit                          RVZicfilp;
+    // Zicfiss RISC-V extension (control-flow integrity: shadow stack), needs RVZimop, RVA,
+    // RVS and MmuPresent
+    bit                          RVZicfiss;
     // Big endian data accesses: mstatus.MBE, SBE and UBE are writable
     bit                          BigEndianEn;
     // Floating Point
@@ -356,6 +359,7 @@ package config_pkg;
     bit          RVZimop;
     bit          RVZcmop;
     bit          RVZicfilp;
+    bit          RVZicfiss;
     bit          BigEndianEn;
 
     int unsigned NR_SB_ENTRIES;

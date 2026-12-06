@@ -102,6 +102,8 @@ module issue_read_operands
     output logic [31:0] cvxif_off_instr_o,
     // CVA6 Hart ID - SUBSYSTEM
     input logic [CVA6Cfg.XLEN-1:0] hart_id_i,
+    // Zicfiss shadow stack pointer - CSR_REGFILE
+    input logic [CVA6Cfg.XLEN-1:0] ssp_i,
     // CVXIF Issue interface
     input logic x_issue_ready_i,
     input x_issue_resp_t x_issue_resp_i,
@@ -533,6 +535,20 @@ module issue_read_operands
     assign rs3_has_raw[i] = rs3_raw_check[i] && (rs3_fpr[i] || rs3_gpr_cvxif[i]);
   end
 
+  // Shadow stack pushes and pops in flight
+  logic [CVA6Cfg.NrIssuePorts-1:0] is_ss_op;
+  logic ss_op_in_flight;
+  for (genvar i = 0; i < CVA6Cfg.NrIssuePorts; i++) begin : gen_is_ss_op
+    assign is_ss_op[i] = CVA6Cfg.RVZicfiss && issue_instr_i[i].op inside {SSPUSH, SSPOPCHK};
+  end
+  always_comb begin
+    ss_op_in_flight = 1'b0;
+    for (int unsigned i = 0; i < CVA6Cfg.NR_SB_ENTRIES; i++) begin
+      ss_op_in_flight |= CVA6Cfg.RVZicfiss && fwd_i.still_issued[i] &&
+          fwd_i.sbe[i].op inside {SSPUSH, SSPOPCHK};
+    end
+  end
+
   // ----------------------------------
   // Read Operands (a.k.a forwarding)
   // ----------------------------------
@@ -614,6 +630,12 @@ module issue_read_operands
 
       if (CVA6Cfg.CvxifEn) begin
         stall_raw[0] = x_transaction_rejected ? 1'b0 : stall_rs1[0] || stall_rs2[0] || stall_rs3[0];
+      end
+
+      // A shadow stack push or pop reads ssp, which moves when the previous
+      // one retires: one at a time in the pipeline
+      if (CVA6Cfg.RVZicfiss && is_ss_op[i] && (ss_op_in_flight || (i > 0 && is_ss_op[0]))) begin
+        stall_raw[i] = 1'b1;
       end
     end
 
@@ -704,6 +726,11 @@ module issue_read_operands
         fu_data_n[i].operand_a = {
           {CVA6Cfg.XLEN - CVA6Cfg.VLEN{issue_instr_i[i].pc[CVA6Cfg.VLEN-1]}}, issue_instr_i[i].pc
         };
+      end
+
+      // a shadow stack push or pop addresses memory from ssp
+      if (CVA6Cfg.RVZicfiss && is_ss_op[i]) begin
+        fu_data_n[i].operand_a = ssp_i;
       end
 
       // use the zimm as operand a

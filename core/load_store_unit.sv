@@ -177,7 +177,11 @@ module load_store_unit
     output logic      [CVA6Cfg.XLEN-1:0] sdtrig_load_data_o,
     input  logic      [CVA6Cfg.XLEN-1:0] sdtrig_load_data_action_i,
     input  logic                         sdtrig_store_stall_i,
-    input  logic      [CVA6Cfg.XLEN-1:0] sdtrig_store_action_i
+    input  logic      [CVA6Cfg.XLEN-1:0] sdtrig_store_action_i,
+    // Zicfiss: SSE of menvcfg - CSR_REGFILE
+    input  logic                         menvcfg_sse_i,
+    // Zicfiss: SSE of henvcfg - CSR_REGFILE
+    input  logic                         henvcfg_sse_i
 );
 
   // data is misaligned
@@ -188,6 +192,9 @@ module load_store_unit
   // those are the signals which are always correct
   // e.g.: they keep the value in the stall case
   lsu_ctrl_t                        lsu_ctrl;
+  // as it leaves the bypass, with the shadow stack operations not translated yet
+  lsu_ctrl_t                        lsu_ctrl_ss;
+  logic                             lsu_ctrl_is_ss;
 
   logic                             pop_st;
   logic                             pop_ld;
@@ -201,6 +208,21 @@ module load_store_unit
   logic                             overflow;
   logic                             g_overflow;
   logic      [(CVA6Cfg.XLEN/8)-1:0] be_i;
+
+  // Zicfiss: the shadow stack instructions access memory as the loads, stores
+  // and swaps of XLEN bits they behave like, flagged as shadow stack accesses
+  function automatic fu_op ss_base_op(fu_op op);
+    unique case (op)
+      SSPUSH:      return CVA6Cfg.IS_XLEN64 ? SD : SW;
+      SSPOPCHK:    return CVA6Cfg.IS_XLEN64 ? LD : LW;
+      SSAMOSWAP_W: return AMO_SWAPW;
+      SSAMOSWAP_D: return AMO_SWAPD;
+      default:     return op;
+    endcase
+  endfunction
+
+  fu_op lsu_op;
+  assign lsu_op = CVA6Cfg.RVZicfiss ? ss_base_op(fu_data_i.operation) : fu_data_i.operation;
 
   assign vaddr_xlen = $unsigned($signed(fu_data_i.imm) + $signed(fu_data_i.operand_a));
   assign vaddr_i = vaddr_xlen[CVA6Cfg.VLEN-1:0];
@@ -295,6 +317,7 @@ module load_store_unit
         .lsu_vaddr_i(mmu_vaddr),
         .lsu_tinst_i(mmu_tinst),
         .lsu_is_store_i(mmu_is_store),
+        .lsu_is_ss_i(lsu_ctrl_is_ss),
         .csr_hs_ld_st_inst_o(csr_hs_ld_st_inst_o),
         .lsu_dtlb_hit_o(dtlb_hit),  // send in the same cycle as the request
         .lsu_dtlb_ppn_o(dtlb_ppn),  // send in the same cycle as the request
@@ -315,6 +338,8 @@ module load_store_unit
         .mxr_i,
         .vmxr_i,
         .mbe_i           (mbe_i),
+        .menvcfg_sse_i,
+        .henvcfg_sse_i,
 
         .hlvx_inst_i    (mmu_hlvx_inst),
         .hs_ld_st_inst_i(mmu_hs_ld_st_inst),
@@ -556,11 +581,52 @@ module load_store_unit
   // data to compare.
   assign sdtrig_load_data_valid_o = CVA6Cfg.SdtrigMcontrol6LoadData && load_valid_o && !load_exception.valid;
   assign sdtrig_load_data_o = load_result_o;
+  // Zicfiss: SSPOPCHK compares the value it loads with the link register,
+  // its second operand. One is in the pipeline at a time.
+  logic ss_chk_valid_q;
+  logic [CVA6Cfg.TRANS_ID_BITS-1:0] ss_chk_trans_id_q;
+  logic [CVA6Cfg.XLEN-1:0] ss_chk_data_q;
+  logic ss_chk_mismatch;
+  if (CVA6Cfg.RVZicfiss) begin : gen_ss_chk
+    always_ff @(posedge clk_i or negedge rst_ni) begin
+      if (!rst_ni) begin
+        ss_chk_valid_q    <= 1'b0;
+        ss_chk_trans_id_q <= '0;
+        ss_chk_data_q     <= '0;
+      end else if (flush_i) begin
+        ss_chk_valid_q <= 1'b0;
+      end else if (lsu_valid_i && fu_data_i.operation == SSPOPCHK) begin
+        ss_chk_valid_q    <= 1'b1;
+        ss_chk_trans_id_q <= fu_data_i.trans_id;
+        ss_chk_data_q     <= fu_data_i.operand_b;
+      end else if (load_valid_o && load_trans_id_o == ss_chk_trans_id_q) begin
+        ss_chk_valid_q <= 1'b0;
+      end
+    end
+    assign ss_chk_mismatch = ss_chk_valid_q && load_valid_o &&
+        load_trans_id_o == ss_chk_trans_id_q && !load_exception.valid &&
+        load_result_o != ss_chk_data_q;
+  end else begin : gen_no_ss_chk
+    assign ss_chk_valid_q    = 1'b0;
+    assign ss_chk_trans_id_q = '0;
+    assign ss_chk_data_q     = '0;
+    assign ss_chk_mismatch   = 1'b0;
+  end
+
   always_comb begin
     load_exception_o = load_exception;
     if (sdtrig_load_data_valid_o && sdtrig_load_data_action_i != '0) begin
       load_exception_o.cause  = sdtrig_load_data_action_i;
       load_exception_o.timing = 1'b1;
+    end
+    if (ss_chk_mismatch) begin
+      load_exception_o.cause  = riscv::SOFTWARE_CHECK;
+      load_exception_o.tval   = CVA6Cfg.TvalEn ? riscv::SHADOW_STACK_FAULT : '0;
+      load_exception_o.tval2  = '0;
+      load_exception_o.tinst  = '0;
+      load_exception_o.gva    = 1'b0;
+      load_exception_o.valid  = 1'b1;
+      load_exception_o.timing = 1'b0;
     end
   end
 
@@ -654,9 +720,9 @@ module load_store_unit
   // and we can always generate the byte enable from the address at hand
 
   if (CVA6Cfg.IS_XLEN64) begin : gen_8b_be
-    assign be_i = be_gen(vaddr_i[2:0], extract_transfer_size(fu_data_i.operation));
+    assign be_i = be_gen(vaddr_i[2:0], extract_transfer_size(lsu_op));
   end else begin : gen_4b_be
-    assign be_i = be_gen_32(vaddr_i[1:0], extract_transfer_size(fu_data_i.operation));
+    assign be_i = be_gen_32(vaddr_i[1:0], extract_transfer_size(lsu_op));
   end
 
   // ------------------------
@@ -738,11 +804,28 @@ module load_store_unit
       endcase
     end
 
+    // A misaligned shadow stack push or pop raises a store/AMO access fault,
+    // as does any shadow stack access when no translation applies
+    if (CVA6Cfg.RVZicfiss && lsu_ctrl.valid && lsu_ctrl_is_ss && ((data_misaligned && !is_amo(
+            lsu_ctrl.operation
+        )) || !en_ld_st_translation_i)) begin
+      misaligned_exception.cause = riscv::ST_ACCESS_FAULT;
+      misaligned_exception.valid = 1'b1;
+      if (CVA6Cfg.TvalEn)
+        misaligned_exception.tval = {{CVA6Cfg.XLEN - CVA6Cfg.VLEN{1'b0}}, lsu_ctrl.vaddr};
+      if (CVA6Cfg.RVH) begin
+        misaligned_exception.tval2 = '0;
+        misaligned_exception.tinst = lsu_ctrl.tinst;
+        misaligned_exception.gva   = ld_st_v_i;
+      end
+    end
+
     if (CVA6Cfg.MmuPresent && en_ld_st_translation_i && lsu_ctrl.overflow) begin
 
       case (lsu_ctrl.fu)
         LOAD: begin
-          misaligned_exception.cause = riscv::LOAD_PAGE_FAULT;
+          misaligned_exception.cause = (CVA6Cfg.RVZicfiss && lsu_ctrl_is_ss) ?
+              riscv::STORE_PAGE_FAULT : riscv::LOAD_PAGE_FAULT;
           misaligned_exception.valid = 1'b1;
           if (CVA6Cfg.TvalEn)
             misaligned_exception.tval = {{CVA6Cfg.XLEN - CVA6Cfg.VLEN{1'b0}}, lsu_ctrl.vaddr};
@@ -772,7 +855,8 @@ module load_store_unit
 
       case (lsu_ctrl.fu)
         LOAD: begin
-          misaligned_exception.cause = riscv::LOAD_GUEST_PAGE_FAULT;
+          misaligned_exception.cause = (CVA6Cfg.RVZicfiss && lsu_ctrl_is_ss) ?
+              riscv::STORE_GUEST_PAGE_FAULT : riscv::LOAD_GUEST_PAGE_FAULT;
           misaligned_exception.valid = 1'b1;
           if (CVA6Cfg.TvalEn)
             misaligned_exception.tval = {{CVA6Cfg.XLEN - CVA6Cfg.VLEN{1'b0}}, lsu_ctrl.vaddr};
@@ -833,9 +917,20 @@ module load_store_unit
       .pop_ld_i       (pop_ld),
       .pop_st_i       (pop_st),
 
-      .lsu_ctrl_o(lsu_ctrl),
+      .lsu_ctrl_o(lsu_ctrl_ss),
       .ready_o   (lsu_ready_o)
   );
+
+  if (CVA6Cfg.RVZicfiss) begin : gen_ss_ctrl
+    assign lsu_ctrl_is_ss = lsu_ctrl_ss.operation inside {SSPUSH, SSPOPCHK, SSAMOSWAP_W, SSAMOSWAP_D};
+    always_comb begin
+      lsu_ctrl = lsu_ctrl_ss;
+      lsu_ctrl.operation = ss_base_op(lsu_ctrl_ss.operation);
+    end
+  end else begin : gen_no_ss_ctrl
+    assign lsu_ctrl_is_ss = 1'b0;
+    assign lsu_ctrl = lsu_ctrl_ss;
+  end
 
   assign rvfi_lsu_ctrl_o  = lsu_ctrl;
   // Probe only: the translated address of the access currently presented to
@@ -848,7 +943,7 @@ module load_store_unit
   // output register in the same cycle and carries it.
   sdtrig_load_data_on_its_load :
   assert property (@(posedge clk_i) disable iff (~rst_ni)
-        (CVA6Cfg.SdtrigMcontrol6LoadData && sdtrig_load_data_action_i != '0)
+        (CVA6Cfg.SdtrigMcontrol6LoadData && sdtrig_load_data_action_i != '0 && !ss_chk_mismatch)
         |-> (load_valid_o && !load_exception.valid && load_exception_o.timing))
   else $error("[load_store_unit] load data trigger break without the load it matched");
   //pragma translate_on

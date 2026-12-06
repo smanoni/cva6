@@ -355,6 +355,7 @@ package riscv;
   localparam logic [XLEN-1:0] SOFTWARE_CHECK = 18;  // Software check
   // xtval of a software-check exception
   localparam logic [XLEN-1:0] LANDING_PAD_FAULT = 2;
+  localparam logic [XLEN-1:0] SHADOW_STACK_FAULT = 3;
   localparam logic [XLEN-1:0] HARDWARE_ERROR = 19;  // Transient error (e.g., bit-flip error in caches' SRAMs)
   localparam logic [XLEN-1:0] INSTR_GUEST_PAGE_FAULT = 20;  // Instruction guest-page fault
   localparam logic [XLEN-1:0] LOAD_GUEST_PAGE_FAULT = 21;  // Load guest-page fault
@@ -400,6 +401,8 @@ package riscv;
     CSR_FFLAGS           = 12'h001,
     CSR_FRM              = 12'h002,
     CSR_FCSR             = 12'h003,
+    // Zicfiss shadow stack pointer
+    CSR_SSP              = 12'h011,
     //jvt
     CSR_JVT              = 12'h017,
     CSR_FTRAN            = 12'h800,

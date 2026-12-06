@@ -243,6 +243,11 @@ module cva6
                   "The vector extension (RVV) needs a CV-X-IF coprocessor (CvxifEn)")
   `CVA6_CFG_CHECK(zcmop_c_zimop, !CVA6Cfg.RVZcmop || (CVA6Cfg.RVC && CVA6Cfg.RVZimop),
                   "Zcmop (RVZcmop) needs C (RVC) and Zimop (RVZimop)")
+  // Shadow stacks live in shadow stack pages, which need S-mode and an MMU.
+  `CVA6_CFG_CHECK(
+      zicfiss_deps,
+      !CVA6Cfg.RVZicfiss || (CVA6Cfg.RVZimop && CVA6Cfg.RVA && CVA6Cfg.RVS && CVA6Cfg.MmuPresent),
+      "Zicfiss (RVZicfiss) needs Zimop (RVZimop), A (RVA), S-mode (RVS) and an MMU")
 
   // -------------------
   // Pipeline

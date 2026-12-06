@@ -185,6 +185,10 @@ module ex_stage
     input logic [CVA6Cfg.XLEN-1:0] sdtrig_load_data_action_i,
     input logic sdtrig_store_stall_i,
     input logic [CVA6Cfg.XLEN-1:0] sdtrig_store_action_i,
+    // Zicfiss: SSE of menvcfg - CSR_REGFILE
+    input logic menvcfg_sse_i,
+    // Zicfiss: SSE of henvcfg - CSR_REGFILE
+    input logic henvcfg_sse_i,
     // Enable virtual memory translation - CSR_REGFILE
     input logic enable_translation_i,
     // Enable G-Stage memory translation - CSR_REGFILE
@@ -637,7 +641,9 @@ module ex_stage
       .sdtrig_load_data_o,
       .sdtrig_load_data_action_i,
       .sdtrig_store_stall_i   (sdtrig_store_stall_i),
-      .sdtrig_store_action_i  (sdtrig_store_action_i)
+      .sdtrig_store_action_i  (sdtrig_store_action_i),
+      .menvcfg_sse_i,
+      .henvcfg_sse_i
   );
 
   //Sdtrig: the address and the value an access carries, tapped before the LSU

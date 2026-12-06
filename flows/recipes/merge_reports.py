@@ -60,6 +60,7 @@ CFG_EXTENSIONS = [
     ("ZIMOP", "RVZimop"),
     ("ZCMOP", "RVZcmop"),
     ("ZICFILP", "RVZicfilp"),
+    ("ZICFISS", "RVZicfiss"),
     ("ZKN", "ZKN"),
     ("A", "RVA"),
     ("B", "RVB"),

@@ -487,6 +487,10 @@ module cva6_pipeline
   // Zicfilp expected landing pad state
   logic elp_csr_commit, lpe_csr_commit;
   logic elp_valid_commit_csr, elp_commit_csr;
+  // Zicfiss shadow stack pointer and enables
+  logic [CVA6Cfg.XLEN-1:0] ssp_csr_issue;
+  logic menvcfg_sse, henvcfg_sse, senvcfg_sse;
+  logic ssp_push_commit_csr, ssp_pop_commit_csr;
   logic tvm_csr_id;
   logic tw_csr_id;
   logic vtw_csr_id;
@@ -689,6 +693,9 @@ CVA6Cfg.NrCommitPorts
       .mcbcfe_i            (mcbcfe),
       .scbcfe_i            (scbcfe),
       .hcbcfe_i            (hcbcfe),
+      .menvcfg_sse_i       (menvcfg_sse),
+      .henvcfg_sse_i       (henvcfg_sse),
+      .senvcfg_sse_i       (senvcfg_sse),
       .hart_id_i           (hart_id_i),
       .jvt_i               (jvt),
       .compressed_ready_i  (x_compressed_ready),
@@ -827,6 +834,7 @@ CVA6Cfg.NrCommitPorts
       .xfu_ready_i             (x_issue_ready_ex_id),
       .x_off_instr_o           (x_off_instr_id_ex),
       .hart_id_i               (hart_id_i),
+      .ssp_i                   (ssp_csr_issue),
       .x_issue_ready_i         (x_issue_ready),
       .x_issue_resp_i          (x_issue_resp),
       .x_issue_valid_o         (x_issue_valid),
@@ -1034,7 +1042,9 @@ CVA6Cfg.NrCommitPorts
       .sdtrig_load_data_o           (sdtrig_load_data),
       .sdtrig_load_data_action_i    (sdtrig_load_data_action),
       .sdtrig_store_stall_i         (sdtrig_store_stall),
-      .sdtrig_store_action_i        (sdtrig_store_action)
+      .sdtrig_store_action_i        (sdtrig_store_action),
+      .menvcfg_sse_i                (menvcfg_sse),
+      .henvcfg_sse_i                (henvcfg_sse)
   );
 
   // ---------
@@ -1095,7 +1105,10 @@ CVA6Cfg.NrCommitPorts
       .elp_i(elp_csr_commit),
       .lpe_i(lpe_csr_commit),
       .elp_valid_o(elp_valid_commit_csr),
-      .elp_o(elp_commit_csr)
+      .elp_o(elp_commit_csr),
+      // Zicfiss
+      .ssp_push_o(ssp_push_commit_csr),
+      .ssp_pop_o(ssp_pop_commit_csr)
   );
 
   if (CVA6Cfg.SpeculativeSb) begin
@@ -1233,7 +1246,14 @@ CVA6Cfg.NrCommitPorts
       .elp_valid_i                        (elp_valid_commit_csr),
       .elp_i                              (elp_commit_csr),
       .elp_o                              (elp_csr_commit),
-      .lpe_o                              (lpe_csr_commit)
+      .lpe_o                              (lpe_csr_commit),
+      // Zicfiss
+      .ssp_push_i                         (ssp_push_commit_csr),
+      .ssp_pop_i                          (ssp_pop_commit_csr),
+      .ssp_o                              (ssp_csr_issue),
+      .menvcfg_sse_o                      (menvcfg_sse),
+      .henvcfg_sse_o                      (henvcfg_sse),
+      .senvcfg_sse_o                      (senvcfg_sse)
   );
 
   // ------------------------

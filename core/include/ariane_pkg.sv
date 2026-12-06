@@ -325,6 +325,9 @@ package ariane_pkg;
     LB,
     SB,
     LBU,
+    // Zicfiss shadow stack push and pop
+    SSPUSH,
+    SSPOPCHK,
     // Hypervisor Virtual-Machine Load and Store Instructions
     HLV_B,
     HLV_BU,
@@ -354,6 +357,9 @@ package ariane_pkg;
     AMO_MINW,
     AMO_MINWU,
     AMO_SWAPD,
+    // Zicfiss shadow stack swaps, AMOs on shadow stack pages
+    SSAMOSWAP_W,
+    SSAMOSWAP_D,
     AMO_ADDD,
     AMO_ANDD,
     AMO_ORD,

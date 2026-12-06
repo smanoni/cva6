@@ -94,6 +94,12 @@ module decoder
     input logic scbcfe_i,
     // hypervisor-mode clean/flush cache block invalidate enable - CSR_REGFILE
     input logic hcbcfe_i,
+    // Zicfiss: SSE of menvcfg - CSR_REGFILE
+    input logic menvcfg_sse_i,
+    // Zicfiss: SSE of henvcfg, zero when menvcfg.SSE is - CSR_REGFILE
+    input logic henvcfg_sse_i,
+    // Zicfiss: SSE of senvcfg, zero when menvcfg.SSE is - CSR_REGFILE
+    input logic senvcfg_sse_i,
     // Instruction to be added to scoreboard entry - ISSUE_STAGE
     output scoreboard_entry_t instruction_o,
     // Instruction - ISSUE_STAGE
@@ -127,8 +133,22 @@ module decoder
     UIMM,
     JIMM,
     RS3,
-    MUX_RD_RS3
+    MUX_RD_RS3,
+    SSPUSH_IMM,
+    SSP_CSR
   } imm_select;
+
+  // Zicfiss is active in the current mode (xSSE): never in M-mode, menvcfg.SSE
+  // in S-mode, henvcfg.SSE in VS-mode, senvcfg.SSE in U-mode and VU-mode
+  logic sse;
+  always_comb begin
+    unique case (priv_lvl_i)
+      riscv::PRIV_LVL_S: sse = (CVA6Cfg.RVH && v_i) ? henvcfg_sse_i : menvcfg_sse_i;
+      riscv::PRIV_LVL_U: sse = senvcfg_sse_i && (!(CVA6Cfg.RVH && v_i) || henvcfg_sse_i);
+      default: sse = 1'b0;
+    endcase
+    sse = CVA6Cfg.RVZicfiss && sse;
+  end
 
   logic [CVA6Cfg.XLEN-1:0] imm_i_type;
   logic [CVA6Cfg.XLEN-1:0] imm_s_type;
@@ -324,6 +344,28 @@ module decoder
                 instruction_o.op  = ariane_pkg::ADD;
                 instruction_o.rs1 = '0;
                 instruction_o.rs2 = '0;
+                // Zicfiss redefines some of them when it is active
+                if (sse && instr.rtype.funct7 == 7'b1100111 && instr.rtype.rs1 == '0 &&
+                    instr.rtype.rd == '0 && instr.rtype.rs2 inside {5'd1, 5'd5}) begin
+                  // SSPUSH (MOP.RR.7): store rs2 at ssp - XLEN/8
+                  instruction_o.fu  = STORE;
+                  instruction_o.op  = ariane_pkg::SSPUSH;
+                  instruction_o.rs2 = instr.rtype.rs2;
+                  imm_select        = SSPUSH_IMM;
+                end else if (sse && instr.itype.imm == 12'hCDC && instr.itype.rd == '0 &&
+                             instr.itype.rs1 inside {5'd1, 5'd5}) begin
+                  // SSPOPCHK (MOP.R.28): load from ssp, compare with rs1, carried
+                  // as the second operand
+                  instruction_o.fu  = LOAD;
+                  instruction_o.op  = ariane_pkg::SSPOPCHK;
+                  instruction_o.rs2 = instr.itype.rs1;
+                end else if (sse && instr.itype.imm == 12'hCDC && instr.itype.rs1 == '0 &&
+                             instr.itype.rd != '0) begin
+                  // SSRDP (MOP.R.28): read the ssp CSR
+                  instruction_o.fu = CSR;
+                  instruction_o.op = ariane_pkg::CSR_READ;
+                  imm_select       = SSP_CSR;
+                end
               end else if (CVA6Cfg.RVH) begin
                 // Hypervisor load/store instructions
                 if (instr.instr[25] != 1'b0) begin
@@ -1650,6 +1692,10 @@ module decoder
             unique case (instr.instr[31:27])
               5'h0: instruction_o.op = ariane_pkg::AMO_ADDW;
               5'h1: instruction_o.op = ariane_pkg::AMO_SWAPW;
+              5'h9: begin
+                if (CVA6Cfg.RVZicfiss) instruction_o.op = ariane_pkg::SSAMOSWAP_W;
+                else illegal_instr = 1'b1;
+              end
               5'h2: begin
                 instruction_o.op = ariane_pkg::AMO_LRW;
                 if (instr.atype.rs2 != 0) illegal_instr = 1'b1;
@@ -1669,6 +1715,10 @@ module decoder
             unique case (instr.instr[31:27])
               5'h0: instruction_o.op = ariane_pkg::AMO_ADDD;
               5'h1: instruction_o.op = ariane_pkg::AMO_SWAPD;
+              5'h9: begin
+                if (CVA6Cfg.RVZicfiss) instruction_o.op = ariane_pkg::SSAMOSWAP_D;
+                else illegal_instr = 1'b1;
+              end
               5'h2: begin
                 instruction_o.op = ariane_pkg::AMO_LRD;
                 if (instr.atype.rs2 != 0) illegal_instr = 1'b1;
@@ -1685,6 +1735,18 @@ module decoder
             endcase
           end else begin
             illegal_instr = 1'b1;
+          end
+          // SSAMOSWAP: illegal below M-mode without menvcfg.SSE and in U-mode
+          // without senvcfg.SSE, virtual in VS-mode without henvcfg.SSE and in
+          // VU-mode without senvcfg.SSE. In M-mode, its access faults.
+          if (CVA6Cfg.RVZicfiss && instruction_o.op inside {ariane_pkg::SSAMOSWAP_W, ariane_pkg::SSAMOSWAP_D}) begin
+            if (priv_lvl_i != riscv::PRIV_LVL_M && (!menvcfg_sse_i ||
+                (priv_lvl_i == riscv::PRIV_LVL_U && !(CVA6Cfg.RVH && v_i) && !senvcfg_sse_i))) begin
+              illegal_instr = 1'b1;
+            end else if (CVA6Cfg.RVH && v_i && (priv_lvl_i == riscv::PRIV_LVL_S ? !henvcfg_sse_i :
+                                                !(senvcfg_sse_i && henvcfg_sse_i))) begin
+              virtual_illegal_instr = 1'b1;
+            end
           end
           if (CVA6Cfg.RVH) begin
             tinst = {
@@ -1845,6 +1907,15 @@ module decoder
         // result holds address of operand rs3 which is in rd field
         instruction_o.result  = {{CVA6Cfg.XLEN - 5{1'b0}}, instr.rtype.rd};
         instruction_o.use_imm = 1'b0;
+      end
+      SSPUSH_IMM: begin
+        // the address of SSPUSH is ssp - XLEN/8
+        instruction_o.result  = -CVA6Cfg.XLEN'(CVA6Cfg.XLEN / 8);
+        instruction_o.use_imm = 1'b1;
+      end
+      SSP_CSR: begin
+        instruction_o.result  = CVA6Cfg.XLEN'(riscv::CSR_SSP);
+        instruction_o.use_imm = 1'b1;
       end
       default: begin
         instruction_o.result  = {CVA6Cfg.XLEN{1'b0}};

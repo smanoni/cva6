@@ -96,6 +96,12 @@ module id_stage #(
     input logic scbcfe_i,
     // hypervisor-mode clean/flush cache block invalidate enable - CSR_REGFILE
     input logic hcbcfe_i,
+    // Zicfiss: SSE of menvcfg - CSR_REGFILE
+    input logic menvcfg_sse_i,
+    // Zicfiss: SSE of henvcfg - CSR_REGFILE
+    input logic henvcfg_sse_i,
+    // Zicfiss: SSE of senvcfg - CSR_REGFILE
+    input logic senvcfg_sse_i,
     // CVXIF Compressed interface
     input logic [CVA6Cfg.XLEN-1:0] hart_id_i,
     input logic compressed_ready_i,
@@ -395,6 +401,9 @@ module id_stage #(
         .mcbcfe_i,
         .scbcfe_i,
         .hcbcfe_i,
+        .menvcfg_sse_i,
+        .henvcfg_sse_i,
+        .senvcfg_sse_i,
         .instruction_o             (decoder_instruction[i]),
         .orig_instr_o              (orig_instr[i]),
         .is_control_flow_instr_o   (is_control_flow_instr[i])

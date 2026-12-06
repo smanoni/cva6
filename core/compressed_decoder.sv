@@ -420,6 +420,14 @@ module compressed_decoder #(
               // it does not write any register
               if (CVA6Cfg.RVZcmop && !instr_i[11] && instr_i[7]) begin
                 instr_o = {12'b0, 5'b0, 3'b000, 5'b0, riscv::OpcodeOpImm};
+                // C.SSPUSH x1 (C.MOP.1) and C.SSPOPCHK x5 (C.MOP.5) expand to
+                // SSPUSH x1 and SSPOPCHK x5, the decoder checks Zicfiss is active
+                if (CVA6Cfg.RVZicfiss && instr_i[10:8] == 3'b000) begin
+                  instr_o = {7'b1100111, 5'd1, 5'd0, 3'b100, 5'd0, riscv::OpcodeSystem};
+                end
+                if (CVA6Cfg.RVZicfiss && instr_i[10:8] == 3'b010) begin
+                  instr_o = {12'hCDC, 5'd5, 3'b100, 5'd0, riscv::OpcodeSystem};
+                end
               end else begin
                 illegal_instr_o = 1'b1;
               end

@@ -52,6 +52,16 @@ module cva6_ptw
     input logic mbe_i,  // data endianness of the processor
 
     input  logic             lsu_is_store_i,     // this translation was triggered by a store
+    input  logic             lsu_is_ss_i,        // ... by a shadow stack access (Zicfiss)
+    // Zicfiss: SSE of menvcfg and henvcfg, which make pte.xwr = 010 a shadow stack page
+    input  logic             menvcfg_sse_i,
+    input  logic             henvcfg_sse_i,
+    // privilege of the fetch and of the load or store, and SUM, which come
+    // before the shadow stack access faults
+    input  riscv::priv_lvl_t priv_lvl_i,
+    input  riscv::priv_lvl_t ld_st_priv_lvl_i,
+    input  logic             sum_i,
+    input  logic             vs_sum_i,
     // PTW memory interface
     output ypb_mmu_ptw_req_t ypb_mmu_ptw_req_o,
     input  ypb_mmu_ptw_rsp_t ypb_mmu_ptw_rsp_i,
@@ -117,6 +127,11 @@ module cva6_ptw
       state_q, state_d;
 
   logic [CVA6Cfg.PtLevels-2:0] misaligned_page;
+
+  // Zicfiss: the leaf PTE is a shadow stack page (single stage or VS-stage)
+  logic ss_page;
+  // the U bit of the leaf PTE forbids the access
+  logic pte_priv_err;
   logic [HYP_EXT:0][CVA6Cfg.PtLevels-2:0] ptw_lvl_n, ptw_lvl_q;
 
   // define 3 PTW stages to be used in sv39x4. sv32 and sv39 are always in S_STAGE
@@ -334,6 +349,8 @@ module cva6_ptw
     ptw_access_exception_o    = 1'b0;
     shared_tlb_update_o.valid = 1'b0;
     is_napot_64k              = 1'b0;
+    ss_page                   = 1'b0;
+    pte_priv_err              = 1'b0;
     is_instr_ptw_n            = is_instr_ptw_q;
     ptw_lvl_n                 = ptw_lvl_q;
     ptw_pptr_n                = ptw_pptr_q;
@@ -444,11 +461,21 @@ module cva6_ptw
           // check if the global mapping bit is set
           if (pte.g && (ptw_stage_q == S_STAGE || !CVA6Cfg.RVH)) global_mapping_n = 1'b1;
 
+          ss_page = CVA6Cfg.RVZicfiss && (!CVA6Cfg.RVH || ptw_stage_q == S_STAGE) && !pte.r && pte.w && !pte.x &&
+              ((CVA6Cfg.RVH && (is_instr_ptw_q ? v_i : ld_st_v_i)) ? henvcfg_sse_i : menvcfg_sse_i);
+          if (is_instr_ptw_q)
+            pte_priv_err = (priv_lvl_i == riscv::PRIV_LVL_U && !pte.u) ||
+                           (priv_lvl_i == riscv::PRIV_LVL_S && pte.u);
+          else
+            pte_priv_err = (ld_st_priv_lvl_i == riscv::PRIV_LVL_U && !pte.u) ||
+                           (ld_st_priv_lvl_i == riscv::PRIV_LVL_S && pte.u &&
+                            !((CVA6Cfg.RVH && ld_st_v_i) ? vs_sum_i : sum_i));
+
           // -------------
           // Invalid PTE
           // -------------
           // If pte.v = 0, or if pte.r = 0 and pte.w = 1, or if pte.reserved !=0 in sv39 and sv39x4, stop and raise a page-fault exception.
-          if (!pte.v || (!pte.r && pte.w) || (|pte.reserved && CVA6Cfg.IS_XLEN64) || (!CVA6Cfg.SvnapotEn && pte.n) || (CVA6Cfg.SvnapotEn && !(pte.r || pte.x) && pte.n))
+          if (!pte.v || (!pte.r && pte.w && !ss_page) || (|pte.reserved && CVA6Cfg.IS_XLEN64) || (!CVA6Cfg.SvnapotEn && pte.n) || (CVA6Cfg.SvnapotEn && !(pte.r || pte.x || ss_page) && pte.n))
             state_d = PROPAGATE_ERROR;
           // -----------
           // Valid PTE
@@ -456,8 +483,8 @@ module cva6_ptw
           else begin
             state_d = LATENCY;
             // it is a valid PTE
-            // if pte.r = 1 or pte.x = 1 it is a valid PTE
-            if (pte.r || pte.x) begin
+            // if pte.r = 1 or pte.x = 1 it is a valid PTE, as is a shadow stack page
+            if (pte.r || pte.x || ss_page) begin
               // A 64KiB NAPOT page is identified by the N-bit being set and PPN[3:0] encoding '1000'
               if (CVA6Cfg.SvnapotEn && pte.n) begin
                 // Svnapot: Check if the leaf PTE represents a 64KiB NAPOT page
@@ -515,7 +542,11 @@ module cva6_ptw
                 // If page is not executable, we can directly raise an error. This
                 // doesn't put a useless entry into the TLB. The same idea applies
                 // to the access flag since we let the access flag be managed by SW.
-                if ((!pte.x && (!CVA6Cfg.RVH || ptw_stage_q != G_INTERMED_STAGE)) || !pte.a
+                if (ss_page && !pte_priv_err) begin
+                  // a fetch from a shadow stack page raises an access fault
+                  state_d = PROPAGATE_ACCESS_ERROR;
+                  if (CVA6Cfg.RVH) ptw_stage_d = ptw_stage_q;
+                end else if ((!pte.x && (!CVA6Cfg.RVH || ptw_stage_q != G_INTERMED_STAGE)) || !pte.a
                     || (CVA6Cfg.RVH && ptw_stage_q == G_INTERMED_STAGE && !pte.r)) begin
                   state_d = PROPAGATE_ERROR;
                   if (CVA6Cfg.RVH) ptw_stage_d = ptw_stage_q;
@@ -531,13 +562,32 @@ module cva6_ptw
                 // If page is not readable (there are no write-only pages)
                 // we can directly raise an error. This doesn't put a useless
                 // entry into the TLB.
-                if (
+                if (CVA6Cfg.RVZicfiss && (!CVA6Cfg.RVH || ptw_stage_q == S_STAGE) &&
+                    (lsu_is_ss_i || ss_page)) begin
+                  // Shadow stack accesses only reach shadow stack pages, which
+                  // only shadow stack accesses and loads may access. Faults on
+                  // a read-only page, the U bit and the A and D bits are page
+                  // faults, the other ones access faults.
+                  if (pte_priv_err ||
+                      (lsu_is_ss_i && (!ss_page ? !(pte.w || pte.x) : (!pte.a || (lsu_is_store_i && !pte.d)))) ||
+                      (!lsu_is_ss_i && !lsu_is_store_i && (!pte.a || hlvx_eff))) begin
+                    state_d = PROPAGATE_ERROR;
+                    if (CVA6Cfg.RVH) ptw_stage_d = ptw_stage_q;
+                  end else if ((lsu_is_ss_i && !ss_page) || (!lsu_is_ss_i && lsu_is_store_i)) begin
+                    state_d = PROPAGATE_ACCESS_ERROR;
+                    if (CVA6Cfg.RVH) ptw_stage_d = ptw_stage_q;
+                  end else if ((CVA6Cfg.RVH && !en_ld_st_g_translation_i) || !CVA6Cfg.RVH) begin
+                    shared_tlb_update_o.valid = 1'b1;
+                  end
+                end else if (
                   (pte.a && ((pte.r && !hlvx_eff) || (pte.x && (mxr_eff || hlvx_eff || (ptw_stage_q == S_STAGE && vmxr_i && ld_st_v_i && CVA6Cfg.RVH)))))
                     // Request is a store: perform some additional checks
                     // If the request was a store and the page is not write-able, raise an error
                     // the same applies if the dirty flag is not set
                     // g-intermediate nodes however never need write-permission
                     && (!lsu_is_store_i || (pte.w && pte.d) || (ptw_stage_q == G_INTERMED_STAGE && CVA6Cfg.RVH))
+                    // the G-stage of a shadow stack access needs read-write permission
+                    && (!(CVA6Cfg.RVZicfiss && CVA6Cfg.RVH && lsu_is_ss_i && ptw_stage_q == G_FINAL_STAGE) || pte.w)
                 ) begin
                   if ((CVA6Cfg.RVH && ((ptw_stage_q == G_FINAL_STAGE) || !en_ld_st_g_translation_i)) || !CVA6Cfg.RVH)
                     shared_tlb_update_o.valid = 1'b1;

@@ -107,6 +107,8 @@ module issue_stage
     output logic [31:0] x_off_instr_o,
     // CVA6 Hart ID - SUBSYSTEM
     input logic [CVA6Cfg.XLEN-1:0] hart_id_i,
+    // Zicfiss shadow stack pointer - CSR_REGFILE
+    input logic [CVA6Cfg.XLEN-1:0] ssp_i,
     // CVXIF Issue interface - EX_STAGE
     input logic x_issue_ready_i,
     // CVXIF Issue interface response - EX_STAGE
@@ -287,6 +289,7 @@ module issue_stage
       .cvxif_ready_i           (xfu_ready_i),
       .cvxif_off_instr_o       (x_off_instr_o),
       .hart_id_i               (hart_id_i),
+      .ssp_i                   (ssp_i),
       .x_issue_ready_i         (x_issue_ready_i),
       .x_issue_resp_i          (x_issue_resp_i),
       .x_issue_valid_o         (x_issue_valid_o),

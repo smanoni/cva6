@@ -57,6 +57,7 @@ Some of them are optional and are enabled through parameters in the SystemVerilo
    "Zimop - May-Be-Operations",                                                       "Yes", "✔", "✔", "Note 2"
    "Zcmop - Compressed May-Be-Operations",                                            "Yes", "✔", "✔", "Note 2"
    "Zicfilp - Control-Flow Integrity: Landing Pads",                                  "Yes", "✔", "✔", "Note 2"
+   "Zicfiss - Control-Flow Integrity: Shadow Stack",                                  "Yes", "✔", "✔", "Note 2"
 
 Notes:
 

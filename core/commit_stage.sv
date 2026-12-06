@@ -107,7 +107,11 @@ CVA6Cfg.NrCommitPorts
     // The instructions retired this cycle update ELP - CSR_REGFILE
     output logic elp_valid_o,
     // ELP after the instructions retired this cycle - CSR_REGFILE
-    output logic elp_o
+    output logic elp_o,
+    // A shadow stack push retires: ssp decrements - CSR_REGFILE
+    output logic ssp_push_o,
+    // A shadow stack pop retires: ssp increments - CSR_REGFILE
+    output logic ssp_pop_o
 );
 
   // ila_0 i_ila_commit (
@@ -198,6 +202,27 @@ CVA6Cfg.NrCommitPorts
     assign lp_fault = 1'b0;
     assign elp_valid_o = 1'b0;
     assign elp_o = 1'b0;
+  end
+
+  // -------------------
+  // Shadow stack
+  // -------------------
+  // The issue stage lets one shadow stack push or pop at a time in the
+  // pipeline: ssp moves when it retires.
+  if (CVA6Cfg.RVZicfiss) begin : gen_zicfiss
+    always_comb begin
+      ssp_push_o = 1'b0;
+      ssp_pop_o  = 1'b0;
+      for (int i = 0; i < CVA6Cfg.NrCommitPorts; i++) begin
+        if (commit_ack_o[i] && !(CVA6Cfg.SpeculativeSb && commit_drop_i[i])) begin
+          if (commit_instr_i[i].op == SSPUSH) ssp_push_o = 1'b1;
+          if (commit_instr_i[i].op == SSPOPCHK) ssp_pop_o = 1'b1;
+        end
+      end
+    end
+  end else begin : gen_no_zicfiss
+    assign ssp_push_o = 1'b0;
+    assign ssp_pop_o  = 1'b0;
   end
 
 

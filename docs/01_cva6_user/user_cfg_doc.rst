@@ -92,6 +92,10 @@
      - ``bit``
      - Zicfilp RISC-V extension (control-flow integrity: landing pads)
 
+   * - ``RVZicfiss``
+     - ``bit``
+     - Zicfiss RISC-V extension (control-flow integrity: shadow stack), needs RVZimop, RVA, RVS and MmuPresent
+
    * - ``BigEndianEn``
      - ``bit``
      - Big endian data accesses: mstatus.MBE, SBE and UBE are writable

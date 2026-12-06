@@ -1,0 +1,23 @@
+# ------------------------------------------------------------------------------
+#   Copyright 2026 University of Bologna
+#
+#   Licensed under the Solderpad Hardware Licence, Version 2.0 (the "License");
+#   you may not use this file except in compliance with the License.
+#   SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0
+#   You may obtain a copy of the License at https://solderpad.org/licenses/
+# ------------------------------------------------------------------------------
+#   base_rv32_zicfiss.yaml
+#
+#   Shadow stack, for the cv32 targets with RVZicfiss and TvalEn.
+#     - zicfiss_sv32: shadow stack instructions and pages with Sv32.
+# ------------------------------------------------------------------------------
+
+zicfiss_test_config: &zicfiss_test_config
+  path_var: TESTS_PATH
+  gcc_opts: "-static -mcmodel=medany -fvisibility=hidden -nostdlib -nostartfiles -I<path_var>/custom/env"
+
+testlist:
+  - test: zicfiss_sv32
+    iterations: 1
+    <<: *zicfiss_test_config
+    asm_tests: <path_var>/custom/zicfiss/zicfiss_sv32.S

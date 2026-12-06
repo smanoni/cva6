@@ -99,7 +99,15 @@ CVA6Cfg.NrCommitPorts
     // TO_BE_COMPLETED - CONTROLLER
     output logic hfence_vvma_o,
     // TO_BE_COMPLETED - CONTROLLER
-    output logic hfence_gvma_o
+    output logic hfence_gvma_o,
+    // Zicfilp expected landing pad state - CSR_REGFILE
+    input logic elp_i,
+    // Zicfilp is enabled in the current mode, outside Debug Mode - CSR_REGFILE
+    input logic lpe_i,
+    // The instructions retired this cycle update ELP - CSR_REGFILE
+    output logic elp_valid_o,
+    // ELP after the instructions retired this cycle - CSR_REGFILE
+    output logic elp_o
 );
 
   // ila_0 i_ila_commit (
@@ -148,6 +156,50 @@ CVA6Cfg.NrCommitPorts
   logic amo_resp_ack;
   assign amo_resp_ack = ypb_amo_rsp_i.rvalid;  // && amo_ypb_req_o.rready;
 
+  // -------------------
+  // Landing pads
+  // -------------------
+  // An indirect jump sets ELP unless rs1 is x1 or x5 (a return) or x7 (a
+  // software-guarded jump). While ELP is set, the next instruction must be an
+  // LPAD on a 4-byte boundary whose label matches x7[31:12]: the ALU leaves
+  // the xor of the two in the result.
+  logic [CVA6Cfg.NrCommitPorts-1:0] instr_sets_elp;
+  logic [CVA6Cfg.NrCommitPorts-1:0] instr_retired;
+  logic lp_fault;
+  if (CVA6Cfg.RVZicfilp) begin : gen_zicfilp
+    logic lpad_ok, ex_before_lp_fault;
+    for (genvar i = 0; i < CVA6Cfg.NrCommitPorts; i++) begin : gen_sets_elp
+      assign instr_sets_elp[i] = lpe_i && commit_instr_i[i].fu == CTRL_FLOW &&
+          commit_instr_i[i].op == JALR && !(commit_instr_i[i].rs1 inside {5'd1, 5'd5, 5'd7});
+      assign instr_retired[i] = commit_ack_o[i] && !(CVA6Cfg.SpeculativeSb && commit_drop_i[i]);
+    end
+    assign lpad_ok = commit_instr_i[0].fu == ALU && commit_instr_i[0].op == LPAD &&
+        commit_instr_i[0].pc[1:0] == 2'b00 && commit_instr_i[0].result[31:12] == '0;
+    // Interrupts, debug requests, instruction fetch faults and trigger
+    // breakpoints are taken before the landing pad check; the exceptions the
+    // instruction itself raises (illegal, ecall, ebreak...) after it.
+    assign ex_before_lp_fault = commit_instr_i[0].ex.valid &&
+        (commit_instr_i[0].ex.cause[CVA6Cfg.XLEN-1] ||
+         commit_instr_i[0].ex.cause inside {riscv::INSTR_ACCESS_FAULT, riscv::INSTR_PAGE_FAULT,
+                                            riscv::INSTR_GUEST_PAGE_FAULT, riscv::DEBUG_REQUEST} ||
+         (commit_instr_i[0].ex.cause == riscv::BREAKPOINT && commit_instr_i[0].op != EBREAK));
+    assign lp_fault = elp_i && commit_instr_i[0].valid && !lpad_ok && !ex_before_lp_fault &&
+        !(CVA6Cfg.SpeculativeSb && commit_drop_i[0]);
+    always_comb begin
+      elp_valid_o = |instr_retired;
+      elp_o = instr_sets_elp[0];
+      if (CVA6Cfg.NrCommitPorts > 1 && instr_retired[CVA6Cfg.NrCommitPorts-1]) begin
+        elp_o = instr_sets_elp[CVA6Cfg.NrCommitPorts-1];
+      end
+    end
+  end else begin : gen_no_zicfilp
+    assign instr_sets_elp = '0;
+    assign instr_retired = '0;
+    assign lp_fault = 1'b0;
+    assign elp_valid_o = 1'b0;
+    assign elp_o = 1'b0;
+  end
+
 
   // -------------------
   // Commit Instruction
@@ -181,7 +233,7 @@ CVA6Cfg.NrCommitPorts
     // we do not commit the instruction yet if we requested a halt
     if (commit_instr_i[0].valid && !halt_i) begin
       // we will not commit the instruction if we took an exception
-      if (commit_instr_i[0].ex.valid
+      if (commit_instr_i[0].ex.valid || lp_fault
       || ((CVA6Cfg.SdtrigEtrigger || CVA6Cfg.SdtrigItrigger) && sdtrig_commit_std_exception_valid_i
           || (CVA6Cfg.SdtrigIcount && sdtrig_commit_icount_valid_i && sdtrig_commit_icount_nr_instr_i == 0))) begin
         // However we can drop it (with its exception)
@@ -345,6 +397,7 @@ CVA6Cfg.NrCommitPorts
                                 && !flush_dcache_i
                                 && !(CVA6Cfg.RVA && instr_0_is_amo)
                                 && !single_step_i
+                                && !instr_sets_elp[0]
                                 && !(CVA6Cfg.Sdtrig && sdtrig_commit_icount_valid_i && 32'(sdtrig_commit_icount_nr_instr_i) < CVA6Cfg.NrCommitPorts)
                                 && (CVA6Cfg.SdtrigMcontrol6LoadData ? !commit_instr_i[0].ex.timing : 1'b1)) begin
         // only if the first instruction didn't throw an exception and this instruction won't throw an exception
@@ -442,6 +495,17 @@ CVA6Cfg.NrCommitPorts
       // faults for example
       if (commit_instr_i[0].ex.valid) begin
         exception_o = commit_instr_i[0].ex;
+      end
+      // the instruction at the target of an indirect jump is not a valid
+      // landing pad
+      if (lp_fault) begin
+        exception_o.cause  = riscv::SOFTWARE_CHECK;
+        exception_o.tval   = CVA6Cfg.TvalEn ? riscv::LANDING_PAD_FAULT : '0;
+        exception_o.tval2  = '0;
+        exception_o.tinst  = '0;
+        exception_o.gva    = 1'b0;
+        exception_o.valid  = 1'b1;
+        exception_o.timing = 1'b0;
       end
     end
     // Don't take any exceptions iff:

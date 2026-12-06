@@ -56,6 +56,7 @@ package cva6_config_pkg;
       RVZihpm: bit'(1),
       RVZimop: bit'(0),
       RVZcmop: bit'(0),
+      RVZicfilp: bit'(0),
       BigEndianEn: bit'(1),
       NrScoreboardEntries: unsigned'(4),
       PerfCounterEn: bit'(0),

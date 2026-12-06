@@ -188,7 +188,11 @@ module decoder
                 // ECALL -> inject exception
                 12'b0: ecall = 1'b1;
                 // EBREAK -> inject exception
-                12'b1: ebreak = 1'b1;
+                12'b1: begin
+                  ebreak = 1'b1;
+                  // tells a breakpoint of ebreak from one of a trigger at commit
+                  if (CVA6Cfg.RVZicfilp) instruction_o.op = ariane_pkg::EBREAK;
+                end
                 // SRET
                 12'b1_0000_0010: begin
                   if (CVA6Cfg.RVS) begin
@@ -1740,10 +1744,17 @@ module decoder
         end
 
         riscv::OpcodeAuipc: begin
-          instruction_o.fu     = ALU;
-          imm_select           = UIMM;
-          instruction_o.use_pc = 1'b1;
-          instruction_o.rd     = instr.utype.rd;
+          instruction_o.fu = ALU;
+          imm_select       = UIMM;
+          instruction_o.rd = instr.utype.rd;
+          if (CVA6Cfg.RVZicfilp && instr.utype.rd == '0) begin
+            // LPAD: the ALU xors x7 with the label, the commit stage checks
+            // bits 31:12 of the result. A zero label is compared with x0.
+            instruction_o.op  = ariane_pkg::LPAD;
+            instruction_o.rs1 = (instr.utype.imm != '0) ? 5'd7 : 5'd0;
+          end else begin
+            instruction_o.use_pc = 1'b1;
+          end
         end
 
         riscv::OpcodeLui: begin

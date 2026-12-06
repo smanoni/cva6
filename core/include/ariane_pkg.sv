@@ -118,6 +118,7 @@ package ariane_pkg;
     | riscv::SSTATUS_UPIE
     | riscv::SSTATUS_SPIE
     | riscv::SSTATUS_UXL
+    | (Cfg.RVZicfilp ? riscv::SSTATUS_SPELP : 64'b0)
     | riscv::sstatus_sd(Cfg.IS_XLEN64);
   endfunction
 
@@ -294,11 +295,14 @@ package ariane_pkg;
     // set lower than operations
     SLTS,
     SLTU,
+    // Zicfilp landing pad: xor of x7 and the label, checked at commit
+    LPAD,
     // CSR functions
     MRET,
     SRET,
     DRET,
     ECALL,
+    EBREAK,
     WFI,
     FENCE,
     FENCE_I,

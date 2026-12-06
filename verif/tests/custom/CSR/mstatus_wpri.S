@@ -27,6 +27,10 @@
 #   them unless it is built with -DRVH. It does not read misa to find out:
 #   the CSR coverage model of the testbench only accepts MXL = 1, and a
 #   read of misa on RV64 stops the simulation.
+#
+#   With Zicfilp, SPELP (bit 23) and MPELP (bit 41, mstatush bit 9 on RV32)
+#   are not reserved. Built with -DRVH, the test finds out whether Zicfilp
+#   is implemented from menvcfg.LPE, which is writable only with Zicfilp.
 # ------------------------------------------------------------------------------
 
     .text
@@ -51,8 +55,14 @@ main:
 #endif
 #ifdef RVH
     li   t4, 1
+    csrr s2, menvcfg
+    csrsi menvcfg, 4            # LPE
+    csrr t5, menvcfg
+    csrw menvcfg, s2
+    andi t5, t5, 4
 #else
     li   t4, 0
+    li   t5, 0
 #endif
 #if __riscv_xlen == 64
     bnez t4, 1f
@@ -61,6 +71,16 @@ main:
     or   t2, t2, t3
 1:
 #endif
+    beqz t5, 2f
+    li   t3, ~(1 << 23)         # SPELP
+    and  t2, t2, t3
+#if __riscv_xlen == 64
+    li   t3, 1
+    slli t3, t3, 41             # MPELP
+    not  t3, t3
+    and  t2, t2, t3
+#endif
+2:
     and  t1, t1, t2
     bnez t1, fail_mstatus
 
@@ -74,7 +94,12 @@ main:
     li   t2, ~0x30
     beqz t4, 1f
     li   t2, ~0xf0
-1:  and  t1, t1, t2
+1:
+    beqz t5, 2f
+    li   t3, ~0x200             # MPELP
+    and  t2, t2, t3
+2:
+    and  t1, t1, t2
     bnez t1, fail_mstatush
 #endif
 

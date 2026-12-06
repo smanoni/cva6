@@ -216,7 +216,15 @@ module csr_regfile
 CVA6Cfg.NrCommitPorts
 ) : 1)-1:0] sdtrig_commit_icount_nr_instr_o,
     output logic [CVA6Cfg.XLEN-1:0] sdtrig_commit_action_o,
-    output logic sdtrig_commit_std_exception_valid_o
+    output logic sdtrig_commit_std_exception_valid_o,
+    // Zicfilp: the instructions retired this cycle update ELP - COMMIT_STAGE
+    input logic elp_valid_i,
+    // Zicfilp: ELP after the instructions retired this cycle - COMMIT_STAGE
+    input logic elp_i,
+    // Zicfilp: expected landing pad state - COMMIT_STAGE
+    output logic elp_o,
+    // Zicfilp: enabled in the current mode, outside Debug Mode - COMMIT_STAGE
+    output logic lpe_o
 );
 
   localparam logic [63:0] SMODE_STATUS_READ_MASK = ariane_pkg::smode_status_read_mask(CVA6Cfg);
@@ -315,6 +323,25 @@ CVA6Cfg.NrCommitPorts
   logic fiom_d, fiom_q;
   logic sfiom_d, sfiom_q;
   logic hfiom_d, hfiom_q;
+  // Zicfilp: LPE of menvcfg, senvcfg and henvcfg, MLPE of mseccfg and the
+  // expected landing pad state
+  logic menvcfg_lpe_d, menvcfg_lpe_q;
+  logic senvcfg_lpe_d, senvcfg_lpe_q;
+  logic henvcfg_lpe_d, henvcfg_lpe_q;
+  logic mseccfg_mlpe_d, mseccfg_mlpe_q;
+  logic elp_d, elp_q;
+  // ELP once the instructions retired in this cycle are accounted for
+  logic elp_commit;
+
+  // xLPE of the privilege mode priv (and virtualization mode v)
+  function automatic logic lpe_of(riscv::priv_lvl_t priv, logic v, logic mlpe, logic menvcfg_lpe,
+                                  logic senvcfg_lpe, logic henvcfg_lpe);
+    unique case (priv)
+      riscv::PRIV_LVL_M: return mlpe;
+      riscv::PRIV_LVL_S: return (CVA6Cfg.RVH && v) ? henvcfg_lpe : menvcfg_lpe;
+      default:           return CVA6Cfg.RVS ? senvcfg_lpe : menvcfg_lpe;
+    endcase
+  endfunction
 
   logic [CVA6Cfg.XLEN-1:0] stvec_q, stvec_d;
   logic [CVA6Cfg.XLEN-1:0] scounteren_q, scounteren_d;
@@ -464,13 +491,15 @@ CVA6Cfg.NrCommitPorts
   // CSR Read logic
   // ----------------
   assign mstatus_extended = CVA6Cfg.IS_XLEN64 ? mstatus_q[CVA6Cfg.XLEN-1:0] :
-                              {mstatus_q.sd, mstatus_q.wpri3[7:0], mstatus_q[22:0]};
-  assign mstatush = {24'h0, mstatus_q.mpv, mstatus_q.gva, mstatus_q.mbe, mstatus_q.sbe, 4'h0};
+                              {mstatus_q.sd, mstatus_q[30:0]};
+  assign mstatush = {
+    22'h0, mstatus_q.mpelp, 1'b0, mstatus_q.mpv, mstatus_q.gva, mstatus_q.mbe, mstatus_q.sbe, 4'h0
+  };
   if (CVA6Cfg.RVH) begin
     if (CVA6Cfg.IS_XLEN64) begin : gen_vsstatus_64read
       assign vsstatus_extended = vsstatus_q[CVA6Cfg.XLEN-1:0];
     end else begin : gen_vsstatus_32read
-      assign vsstatus_extended = {vsstatus_q.sd, vsstatus_q.wpri3[7:0], vsstatus_q[22:0]};
+      assign vsstatus_extended = {vsstatus_q.sd, vsstatus_q[30:0]};
     end
   end else begin
     assign vsstatus_extended = '0;
@@ -650,6 +679,7 @@ CVA6Cfg.NrCommitPorts
               csr_rdata[5:4] = scbie_q;
               csr_rdata[6]   = scbcfe_q;
             end
+            if (CVA6Cfg.RVZicfilp) csr_rdata[2] = senvcfg_lpe_q;
           end else begin
             read_access_exception = 1'b1;
           end
@@ -695,6 +725,7 @@ CVA6Cfg.NrCommitPorts
               csr_rdata[5:4] = hcbie_q;
               csr_rdata[6]   = hcbcfe_q;
             end
+            if (CVA6Cfg.RVZicfilp) csr_rdata[2] = henvcfg_lpe_q;
           end else begin
             read_access_exception = 1'b1;
           end
@@ -747,6 +778,7 @@ CVA6Cfg.NrCommitPorts
           csr_rdata = '0;
           if (CVA6Cfg.RVU) begin
             csr_rdata = '0 | fiom_q;
+            if (CVA6Cfg.RVZicfilp) csr_rdata[2] = menvcfg_lpe_q;
           end
           if (CVA6Cfg.RVZiCbom) begin
             csr_rdata[5:4] = mcbie_q;
@@ -758,6 +790,14 @@ CVA6Cfg.NrCommitPorts
         end
         riscv::CSR_MENVCFGH: begin
           if (CVA6Cfg.RVU && CVA6Cfg.IS_XLEN32) csr_rdata = '0;
+          else read_access_exception = 1'b1;
+        end
+        riscv::CSR_MSECCFG: begin
+          if (CVA6Cfg.RVZicfilp) csr_rdata = CVA6Cfg.XLEN'(mseccfg_mlpe_q) << 10;
+          else read_access_exception = 1'b1;
+        end
+        riscv::CSR_MSECCFGH: begin
+          if (CVA6Cfg.RVZicfilp && CVA6Cfg.IS_XLEN32) csr_rdata = '0;
           else read_access_exception = 1'b1;
         end
         riscv::CSR_MVENDORID: csr_rdata = {{CVA6Cfg.XLEN - 32{1'b0}}, OPENHWGROUP_MVENDORID};
@@ -1179,11 +1219,16 @@ CVA6Cfg.NrCommitPorts
       mtval2_d = mtval2_q;
     end
 
-    fiom_d   = fiom_q;
-    sfiom_d  = sfiom_q;
-    hfiom_d  = hfiom_q;
-    dcache_d = dcache_csr;
-    icache_d = icache_q;
+    fiom_d         = fiom_q;
+    sfiom_d        = sfiom_q;
+    hfiom_d        = hfiom_q;
+    menvcfg_lpe_d  = menvcfg_lpe_q;
+    senvcfg_lpe_d  = senvcfg_lpe_q;
+    henvcfg_lpe_d  = henvcfg_lpe_q;
+    mseccfg_mlpe_d = mseccfg_mlpe_q;
+    elp_d          = elp_commit;
+    dcache_d       = dcache_csr;
+    icache_d       = icache_q;
 
     if (CVA6Cfg.RVH) begin
       vstvec_d                 = vstvec_q;
@@ -1306,6 +1351,7 @@ CVA6Cfg.NrCommitPorts
             // reserved fields are hardwired to zero
             dcsr_d.zero1 = 1'b0;
             dcsr_d.zero2 = '0;
+            if (!CVA6Cfg.RVZicfilp) dcsr_d.pelp = 1'b0;
           end else begin
             update_access_exception = 1'b1;
           end
@@ -1377,6 +1423,7 @@ CVA6Cfg.NrCommitPorts
           if (CVA6Cfg.RVH) begin
             mask = ariane_pkg::SMODE_STATUS_WRITE_MASK[CVA6Cfg.XLEN-1:0];
             vsstatus_d = (vsstatus_q & ~{{64-CVA6Cfg.XLEN{1'b0}}, mask}) | {{64-CVA6Cfg.XLEN{1'b0}}, (csr_wdata & mask)};
+            if (CVA6Cfg.RVZicfilp) vsstatus_d.spelp = csr_wdata[23];
             // hardwire to zero if floating point extension is not present
             vsstatus_d.xs = riscv::Off;
             if (!CVA6Cfg.FpPresent) begin
@@ -1458,6 +1505,7 @@ CVA6Cfg.NrCommitPorts
           if (CVA6Cfg.RVS) begin
             mask = ariane_pkg::SMODE_STATUS_WRITE_MASK[CVA6Cfg.XLEN-1:0];
             mstatus_d = (mstatus_q & ~{{64-CVA6Cfg.XLEN{1'b0}}, mask}) | {{64-CVA6Cfg.XLEN{1'b0}}, (csr_wdata & mask)};
+            if (CVA6Cfg.RVZicfilp) mstatus_d.spelp = csr_wdata[23];
             // hardwire to zero if floating point extension is not present
             if (!CVA6Cfg.FpPresent) begin
               mstatus_d.fs = riscv::Off;
@@ -1552,6 +1600,7 @@ CVA6Cfg.NrCommitPorts
         riscv::CSR_SENVCFG: begin
           if (CVA6Cfg.RVS) begin
             sfiom_d = csr_wdata[0];
+            if (CVA6Cfg.RVZicfilp) senvcfg_lpe_d = csr_wdata[2];
             if (CVA6Cfg.RVZiCbom) begin
               unique case (csr_wdata[5:4])
                 2'b00:   scbie_d = riscv::CBIE_ILLEGAL;
@@ -1694,6 +1743,7 @@ CVA6Cfg.NrCommitPorts
         riscv::CSR_HENVCFG: begin
           if (CVA6Cfg.RVH) begin
             hfiom_d = csr_wdata[0];
+            if (CVA6Cfg.RVZicfilp) henvcfg_lpe_d = csr_wdata[2];
             if (CVA6Cfg.RVZiCbom) begin
               unique case (csr_wdata[5:4])
                 2'b00:   hcbie_d = riscv::CBIE_ILLEGAL;
@@ -1712,10 +1762,15 @@ CVA6Cfg.NrCommitPorts
           // On RV32, MBE, SBE, GVA and MPV are in mstatush, which a write of
           // mstatus leaves alone.
           if (CVA6Cfg.IS_XLEN32) begin
-            mstatus_d.mbe = mstatus_q.mbe;
-            mstatus_d.sbe = mstatus_q.sbe;
-            mstatus_d.gva = mstatus_q.gva;
-            mstatus_d.mpv = mstatus_q.mpv;
+            mstatus_d.mbe   = mstatus_q.mbe;
+            mstatus_d.sbe   = mstatus_q.sbe;
+            mstatus_d.gva   = mstatus_q.gva;
+            mstatus_d.mpv   = mstatus_q.mpv;
+            mstatus_d.mpelp = mstatus_q.mpelp;
+          end
+          if (!CVA6Cfg.RVZicfilp) begin
+            mstatus_d.mpelp = 1'b0;
+            mstatus_d.spelp = 1'b0;
           end
           mstatus_d.xs = riscv::Off;
           if (!CVA6Cfg.FpPresent) begin
@@ -1725,13 +1780,14 @@ CVA6Cfg.NrCommitPorts
             mstatus_d.vs = riscv::Off;
           end
           if (!CVA6Cfg.RVS) begin
-            mstatus_d.sie  = riscv::Off;
-            mstatus_d.spie = riscv::Off;
-            mstatus_d.spp  = riscv::Off;
-            mstatus_d.sum  = riscv::Off;
-            mstatus_d.mxr  = riscv::Off;
-            mstatus_d.tvm  = riscv::Off;
-            mstatus_d.tsr  = riscv::Off;
+            mstatus_d.sie   = riscv::Off;
+            mstatus_d.spie  = riscv::Off;
+            mstatus_d.spp   = riscv::Off;
+            mstatus_d.sum   = riscv::Off;
+            mstatus_d.mxr   = riscv::Off;
+            mstatus_d.tvm   = riscv::Off;
+            mstatus_d.tsr   = riscv::Off;
+            mstatus_d.spelp = 1'b0;
           end
           if (!CVA6Cfg.RVU) begin
             mstatus_d.tw   = riscv::Off;
@@ -1747,8 +1803,9 @@ CVA6Cfg.NrCommitPorts
               (!CVA6Cfg.RVU & mstatus_d.mpp == riscv::PRIV_LVL_U)) begin
             mstatus_d.mpp = mstatus_q.mpp;
           end
+          mstatus_d.wpri5 = 1'b0;
           mstatus_d.wpri4 = '0;
-          mstatus_d.wpri3 = 9'b0;
+          mstatus_d.wpri3 = '0;
           mstatus_d.wpri1 = 1'b0;
           mstatus_d.wpri2 = 1'b0;
           mstatus_d.wpri0 = 1'b0;
@@ -1766,6 +1823,8 @@ CVA6Cfg.NrCommitPorts
             mstatus_d.mbe = CVA6Cfg.BigEndianEn && ((csr_wdata & CVA6Cfg.XLEN'(riscv::MSTATUSH_MBE)) != 0);
             mstatus_d.sbe = CVA6Cfg.BigEndianEn && CVA6Cfg.RVS && mstatus_d.mbe;
             mstatus_d.ube = CVA6Cfg.BigEndianEn && CVA6Cfg.RVU && mstatus_d.mbe;
+            if (CVA6Cfg.RVZicfilp)
+              mstatus_d.mpelp = (csr_wdata & CVA6Cfg.XLEN'(riscv::MSTATUSH_MPELP)) != 0;
             // this register has side-effects on other registers, flush the pipeline
             flush_o = 1'b1;
           end else begin
@@ -1795,7 +1854,8 @@ CVA6Cfg.NrCommitPorts
                              ((CVA6Cfg.RVH ? 1 : 0)  << riscv::INSTR_GUEST_PAGE_FAULT) |
                              ((CVA6Cfg.RVH ? 1 : 0)  << riscv::LOAD_GUEST_PAGE_FAULT) |
                              ((CVA6Cfg.RVH ? 1 : 0)  << riscv::VIRTUAL_INSTRUCTION) |
-                             ((CVA6Cfg.RVH ? 1 : 0)  << riscv::STORE_GUEST_PAGE_FAULT);
+                             ((CVA6Cfg.RVH ? 1 : 0)  << riscv::STORE_GUEST_PAGE_FAULT) |
+                             ((CVA6Cfg.RVZicfilp ? 1 : 0) << riscv::SOFTWARE_CHECK);
             medeleg_d = (medeleg_q & ~mask) | (csr_wdata & mask);
           end else begin
             update_access_exception = 1'b1;
@@ -1904,6 +1964,7 @@ CVA6Cfg.NrCommitPorts
         riscv::CSR_MENVCFG: begin
           if (CVA6Cfg.RVU) begin
             fiom_d = csr_wdata[0];
+            if (CVA6Cfg.RVZicfilp) menvcfg_lpe_d = csr_wdata[2];
           end
           if (CVA6Cfg.RVZiCbom) begin
             unique case (csr_wdata[5:4])
@@ -1917,6 +1978,13 @@ CVA6Cfg.NrCommitPorts
         end
         riscv::CSR_MENVCFGH: begin
           if (!CVA6Cfg.RVU || !CVA6Cfg.IS_XLEN32) update_access_exception = 1'b1;
+        end
+        riscv::CSR_MSECCFG: begin
+          if (CVA6Cfg.RVZicfilp) mseccfg_mlpe_d = csr_wdata[10];
+          else update_access_exception = 1'b1;
+        end
+        riscv::CSR_MSECCFGH: begin
+          if (!CVA6Cfg.RVZicfilp || !CVA6Cfg.IS_XLEN32) update_access_exception = 1'b1;
         end
         riscv::CSR_MCOUNTINHIBIT:
         if (CVA6Cfg.PerfCounterEn)
@@ -2279,10 +2347,11 @@ CVA6Cfg.NrCommitPorts
       if (CVA6Cfg.RVS && trap_to_priv_lvl == riscv::PRIV_LVL_S) begin
         if (CVA6Cfg.RVH && trap_to_v) begin
           // update sstatus
-          vsstatus_d.sie = 1'b0;
+          vsstatus_d.sie  = 1'b0;
           vsstatus_d.spie = (CVA6Cfg.RVH) ? vsstatus_q.sie : '0;
           // this can either be user or supervisor mode
-          vsstatus_d.spp = priv_lvl_q[0];
+          vsstatus_d.spp  = priv_lvl_q[0];
+          if (CVA6Cfg.RVZicfilp) vsstatus_d.spelp = elp_commit;
           // set cause
           vscause_d = ex_i.cause[CVA6Cfg.XLEN-1] ? {ex_i.cause[CVA6Cfg.XLEN-1:2], 2'b01} : ex_i.cause;
           // set epc
@@ -2296,10 +2365,11 @@ CVA6Cfg.NrCommitPorts
                              })) || ex_i.cause[CVA6Cfg.XLEN-1]) ? '0 : ex_i.tval;
         end else begin
           // update sstatus
-          mstatus_d.sie = 1'b0;
+          mstatus_d.sie  = 1'b0;
           mstatus_d.spie = mstatus_q.sie;
           // this can either be user or supervisor mode
-          mstatus_d.spp = priv_lvl_q[0];
+          mstatus_d.spp  = priv_lvl_q[0];
+          if (CVA6Cfg.RVZicfilp) mstatus_d.spelp = elp_commit;
           // set cause
           scause_d = ex_i.cause;
           // set epc
@@ -2335,10 +2405,11 @@ CVA6Cfg.NrCommitPorts
         // trap to machine mode
       end else begin
         // update mstatus
-        mstatus_d.mie = 1'b0;
+        mstatus_d.mie  = 1'b0;
         mstatus_d.mpie = mstatus_q.mie;
         // save the previous privilege mode
-        mstatus_d.mpp = priv_lvl_q;
+        mstatus_d.mpp  = priv_lvl_q;
+        if (CVA6Cfg.RVZicfilp) mstatus_d.mpelp = elp_commit;
         // set cause and epc, from the saved etrigger context on an mret
         mcause_d = (CVA6Cfg.SdtrigEtrigger && sdtrig_etrigger_context_saved_valid && mret) ? sdtrig_etrigger_context_mcause : ex_i.cause;
         mepc_d = (CVA6Cfg.SdtrigEtrigger && sdtrig_etrigger_context_saved_valid && mret) ? sdtrig_etrigger_context_mepc : {{CVA6Cfg.XLEN - CVA6Cfg.VLEN{pc_i[CVA6Cfg.VLEN-1]}}, pc_i};
@@ -2385,6 +2456,7 @@ CVA6Cfg.NrCommitPorts
       if (CVA6Cfg.RVH) begin
         v_d = trap_to_v;
       end
+      elp_d = 1'b0;
     end
 
     // ------------------------------
@@ -2483,6 +2555,11 @@ CVA6Cfg.NrCommitPorts
       if (debug_mode && ex_i.valid && ex_i.cause == riscv::BREAKPOINT) begin
         set_debug_pc_o = 1'b1;
       end
+      // entering Debug Mode saves ELP in dcsr.pelp
+      if (CVA6Cfg.RVZicfilp && !debug_mode && debug_mode_d) begin
+        dcsr_d.pelp = elp_commit;
+        elp_d = 1'b0;
+      end
     end
 
     // ------------------------------
@@ -2559,6 +2636,17 @@ CVA6Cfg.NrCommitPorts
       mstatus_d.mpie = 1'b1;
       //  MPRV is cleared when the return leaves M-mode, hypervisor or not
       if (mstatus_q.mpp != riscv::PRIV_LVL_M) mstatus_d.mprv = 1'b0;
+      if (CVA6Cfg.RVZicfilp) begin
+        elp_d = mstatus_q.mpelp && lpe_of(
+          mstatus_q.mpp,
+          CVA6Cfg.RVH && mstatus_q.mpp != riscv::PRIV_LVL_M && mstatus_q.mpv,
+          mseccfg_mlpe_q,
+          menvcfg_lpe_q,
+          senvcfg_lpe_q,
+          henvcfg_lpe_q
+        );
+        mstatus_d.mpelp = 1'b0;
+      end
       if (CVA6Cfg.RVH) begin
         // set virtualization mode, MPV is ignored when returning to M-mode
         v_d           = (mstatus_q.mpp == riscv::PRIV_LVL_M) ? 1'b0 : mstatus_q.mpv;
@@ -2580,6 +2668,17 @@ CVA6Cfg.NrCommitPorts
       mstatus_d.spie = 1'b1;
       //  An SRET always returns below M-mode, hypervisor or not
       mstatus_d.mprv = 1'b0;
+      if (CVA6Cfg.RVZicfilp) begin
+        elp_d = mstatus_q.spelp && lpe_of(
+          riscv::priv_lvl_t'({1'b0, mstatus_q.spp}),
+          CVA6Cfg.RVH && hstatus_q.spv,
+          mseccfg_mlpe_q,
+          menvcfg_lpe_q,
+          senvcfg_lpe_q,
+          henvcfg_lpe_q
+        );
+        mstatus_d.spelp = 1'b0;
+      end
       if (CVA6Cfg.RVH) begin
         // set virtualization mode
         v_d           = hstatus_q.spv;
@@ -2600,6 +2699,17 @@ CVA6Cfg.NrCommitPorts
         vsstatus_d.spp  = 1'b0;
         // set spie to 1
         vsstatus_d.spie = 1'b1;
+        if (CVA6Cfg.RVZicfilp) begin
+          elp_d = vsstatus_q.spelp && lpe_of(
+            riscv::priv_lvl_t'({1'b0, vsstatus_q.spp}),
+            1'b1,
+            mseccfg_mlpe_q,
+            menvcfg_lpe_q,
+            senvcfg_lpe_q,
+            henvcfg_lpe_q
+          );
+          vsstatus_d.spelp = 1'b0;
+        end
       end
     end
 
@@ -2619,6 +2729,17 @@ CVA6Cfg.NrCommitPorts
         end
         // actually return from debug mode
         debug_mode_d = 1'b0;
+        if (CVA6Cfg.RVZicfilp) begin
+          elp_d = dcsr_q.pelp && lpe_of(
+            riscv::priv_lvl_t'(dcsr_q.prv),
+            CVA6Cfg.RVH && dcsr_q.prv != riscv::PRIV_LVL_M && dcsr_q.v,
+            mseccfg_mlpe_q,
+            menvcfg_lpe_q,
+            senvcfg_lpe_q,
+            henvcfg_lpe_q
+          );
+          dcsr_d.pelp = 1'b0;
+        end
       end
     end
   end
@@ -2668,6 +2789,12 @@ CVA6Cfg.NrCommitPorts
       csr_read = 1'b0;
     end
   end
+
+  assign elp_commit = (CVA6Cfg.RVZicfilp && elp_valid_i) ? elp_i : elp_q;
+  assign elp_o = CVA6Cfg.RVZicfilp && elp_q;
+  assign lpe_o = CVA6Cfg.RVZicfilp && !debug_mode && lpe_of(
+      priv_lvl_o, v_q, mseccfg_mlpe_q, menvcfg_lpe_q, senvcfg_lpe_q, henvcfg_lpe_q
+  );
 
   assign irq_ctrl_o.mie = mie_q;
   assign irq_ctrl_o.mip = mip_q;
@@ -3060,6 +3187,11 @@ CVA6Cfg.NrCommitPorts
       fiom_q          <= '0;
       sfiom_q         <= '0;
       hfiom_q         <= '0;
+      menvcfg_lpe_q   <= 1'b0;
+      senvcfg_lpe_q   <= 1'b0;
+      henvcfg_lpe_q   <= 1'b0;
+      mseccfg_mlpe_q  <= 1'b0;
+      elp_q           <= 1'b0;
       dcache_q        <= {{CVA6Cfg.XLEN - 1{1'b0}}, 1'b1};
       icache_q        <= {{CVA6Cfg.XLEN - 1{1'b0}}, 1'b1};
       mcountinhibit_q <= '0;
@@ -3159,6 +3291,11 @@ CVA6Cfg.NrCommitPorts
       fiom_q          <= fiom_d;
       sfiom_q         <= sfiom_d;
       hfiom_q         <= hfiom_d;
+      menvcfg_lpe_q   <= menvcfg_lpe_d;
+      senvcfg_lpe_q   <= senvcfg_lpe_d;
+      henvcfg_lpe_q   <= henvcfg_lpe_d;
+      mseccfg_mlpe_q  <= mseccfg_mlpe_d;
+      elp_q           <= elp_d;
       dcache_q        <= dcache_d;
       icache_q        <= icache_d;
       mcountinhibit_q <= mcountinhibit_d;

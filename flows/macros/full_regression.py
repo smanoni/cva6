@@ -187,6 +187,8 @@ TARGETS = [
 #   base_zicbom    RVZiCbom, RVS and RVU
 #   base_zicbom_h  RVZiCbom and RVH
 #   base_zimop     RVZimop and RVZcmop
+#   base_zicfilp   RVZicfilp, RVS, RVU, TvalEn and PMP entries with NAPOT
+#   base_zicfilp_h RVZicfilp, RVH and TvalEn
 #   base_rv64_s    RVS on RV64
 #   base_rv64_h    RVH
 #   base_rv64_zkn  ZKN on RV64
@@ -362,6 +364,8 @@ TESTLISTS = {
         "base_le",
         "base_zicbom_h",
         "base_zimop",
+        "base_zicfilp",
+        "base_zicfilp_h",
         "dcache_wt",
     ],
     "profile_perf64_axi": [

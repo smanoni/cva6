@@ -93,6 +93,8 @@ package config_pkg;
     bit                          RVZifencei;
     // Zihpm RISC-V extension
     bit                          RVZihpm;
+    // Zicfilp RISC-V extension (control-flow integrity: landing pads)
+    bit                          RVZicfilp;
     // Big endian data accesses: mstatus.MBE, SBE and UBE are writable
     bit                          BigEndianEn;
     // Longest custom instruction in bits: 0 (none), 48 (needs RVC) or 64
@@ -349,6 +351,7 @@ package config_pkg;
     bit          RVZicntr;
     bit          RVZifencei;
     bit          RVZihpm;
+    bit          RVZicfilp;
     bit          BigEndianEn;
     int unsigned CustomInstrWidth;
 

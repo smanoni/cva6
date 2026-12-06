@@ -314,7 +314,7 @@ module alu
       // Standard Operations
       ANDL, ANDN: result_o = operand_a & operand_b_neg[CVA6Cfg.XLEN:1];
       ORL, ORN: result_o = operand_a | operand_b_neg[CVA6Cfg.XLEN:1];
-      XORL, XNOR: result_o = operand_a ^ operand_b_neg[CVA6Cfg.XLEN:1];
+      XORL, XNOR, LPAD: result_o = operand_a ^ operand_b_neg[CVA6Cfg.XLEN:1];
       // Adder Operations
       ADD, SUB, ADDUW, SH1ADD, SH2ADD, SH3ADD: result_o = adder_result;
       // Shift Operations

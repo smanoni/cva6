@@ -486,6 +486,9 @@ module cva6_pipeline
   logic [CVA6Cfg.XLEN-1:0] csr_wdata_commit_csr;
   logic [CVA6Cfg.XLEN-1:0] csr_rdata_csr_commit;
   exception_t csr_exception_csr_commit;
+  // Zicfilp expected landing pad state
+  logic elp_csr_commit, lpe_csr_commit;
+  logic elp_valid_commit_csr, elp_commit_csr;
   logic tvm_csr_id;
   logic tw_csr_id;
   logic vtw_csr_id;
@@ -1090,7 +1093,12 @@ CVA6Cfg.NrCommitPorts
       .sdtrig_commit_icount_valid_i(sdtrig_commit_icount_valid),
       .sdtrig_commit_icount_nr_instr_i(sdtrig_commit_icount_nr_instr),
       .sdtrig_commit_action_i(sdtrig_commit_action),
-      .sdtrig_commit_std_exception_valid_i(sdtrig_commit_std_exception_valid)
+      .sdtrig_commit_std_exception_valid_i(sdtrig_commit_std_exception_valid),
+      // Zicfilp
+      .elp_i(elp_csr_commit),
+      .lpe_i(lpe_csr_commit),
+      .elp_valid_o(elp_valid_commit_csr),
+      .elp_o(elp_commit_csr)
   );
 
   if (CVA6Cfg.SpeculativeSb) begin
@@ -1223,7 +1231,12 @@ CVA6Cfg.NrCommitPorts
       //Commit <- Trigger module
       .sdtrig_commit_icount_valid_o       (sdtrig_commit_icount_valid),
       .sdtrig_commit_action_o             (sdtrig_commit_action),
-      .sdtrig_commit_icount_nr_instr_o    (sdtrig_commit_icount_nr_instr)
+      .sdtrig_commit_icount_nr_instr_o    (sdtrig_commit_icount_nr_instr),
+      // Zicfilp
+      .elp_valid_i                        (elp_valid_commit_csr),
+      .elp_i                              (elp_commit_csr),
+      .elp_o                              (elp_csr_commit),
+      .lpe_o                              (lpe_csr_commit)
   );
 
   // ------------------------

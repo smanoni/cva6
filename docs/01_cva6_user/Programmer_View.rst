@@ -54,6 +54,7 @@ Some of them are optional and are enabled through parameters in the SystemVerilo
    "Zicsr - Control and Status Register Instructions",                                "No",  "✔", "✔", "Note 2"
    "Zifencei - Instruction-Fetch Fence",                                              "No",  "✔", "✔", "Note 2"
    "Zicond - Integer Conditional Operations(Ratification pending)",                   "Yes", "✔", "✔", "Note 2"
+   "Zicfilp - Control-Flow Integrity: Landing Pads",                                  "Yes", "✔", "✔", "Note 2"
 
 Notes:
 

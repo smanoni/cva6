@@ -80,6 +80,10 @@
      - ``bit``
      - Zihpm RISC-V extension
 
+   * - ``RVZicfilp``
+     - ``bit``
+     - Zicfilp RISC-V extension (control-flow integrity: landing pads)
+
    * - ``BigEndianEn``
      - ``bit``
      - Big endian data accesses: mstatus.MBE, SBE and UBE are writable

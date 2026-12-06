@@ -99,14 +99,17 @@ package riscv;
 
   typedef struct packed {
     logic sd;  // signal dirty state - read-only
-    logic [62:40] wpri4;  // writes preserved reads ignored
+    logic [62:42] wpri4;  // writes preserved reads ignored
+    logic mpelp;  // machine previous expected landing pad (Zicfilp)
+    logic wpri5;  // writes preserved reads ignored
     logic mpv;  // machine previous virtualization mode
     logic gva;  // variable set when trap writes to stval
     logic mbe;  // endianness memory accesses made from M-mode
     logic sbe;  // endianness memory accesses made from S-mode
     xlen_e sxl;  // variable supervisor mode xlen - hardwired to zero
     xlen_e uxl;  // variable user mode xlen - hardwired to zero
-    logic [8:0] wpri3;  // writes preserved reads ignored
+    logic [7:0] wpri3;  // writes preserved reads ignored
+    logic spelp;  // supervisor previous expected landing pad (Zicfilp)
     logic tsr;  // trap sret
     logic tw;  // time wait
     logic tvm;  // trap virtual memory
@@ -350,6 +353,8 @@ package riscv;
   localparam logic [XLEN-1:0] LOAD_PAGE_FAULT = 13;  // Load page fault
   localparam logic [XLEN-1:0] STORE_PAGE_FAULT = 15;  // Store page fault
   localparam logic [XLEN-1:0] SOFTWARE_CHECK = 18;  // Software check
+  // xtval of a software-check exception
+  localparam logic [XLEN-1:0] LANDING_PAD_FAULT = 2;
   localparam logic [XLEN-1:0] HARDWARE_ERROR = 19;  // Transient error (e.g., bit-flip error in caches' SRAMs)
   localparam logic [XLEN-1:0] INSTR_GUEST_PAGE_FAULT = 20;  // Instruction guest-page fault
   localparam logic [XLEN-1:0] LOAD_GUEST_PAGE_FAULT = 21;  // Load guest-page fault
@@ -494,6 +499,8 @@ package riscv;
     CSR_MTVAL2           = 12'h34B,
     CSR_MENVCFG          = 12'h30A,
     CSR_MENVCFGH         = 12'h31A,
+    CSR_MSECCFG          = 12'h747,
+    CSR_MSECCFGH         = 12'h757,
     CSR_PMPCFG0          = 12'h3A0,
     CSR_PMPCFG1          = 12'h3A1,
     CSR_PMPCFG2          = 12'h3A2,
@@ -738,6 +745,7 @@ package riscv;
   localparam logic [63:0] SSTATUS_MXR = 'h00080000;
   localparam logic [63:0] SSTATUS_UPIE = 'h00000010;
   localparam logic [63:0] SSTATUS_UXL = 64'h0000000300000000;
+  localparam logic [63:0] SSTATUS_SPELP = 'h00800000;
   // CSR Bit Implementation Masks
 
   function automatic logic [63:0] sstatus_sd(logic IS_XLEN64);
@@ -788,6 +796,7 @@ package riscv;
   endfunction
   localparam logic [63:0] MSTATUSH_SBE = 'h10;
   localparam logic [63:0] MSTATUSH_MBE = 'h20;
+  localparam logic [63:0] MSTATUSH_MPELP = 'h200;
 
   localparam logic [63:0] MENVCFG_FIOM = 'h00000001;
   localparam logic [63:0] MENVCFG_CBIE = 'h00000030;
@@ -862,7 +871,8 @@ package riscv;
   // -----
   typedef struct packed {
     logic [31:28] xdebugver;
-    logic [27:18] zero2;
+    logic [27:19] zero2;
+    logic         pelp;       // previous expected landing pad (Zicfilp)
     logic         ebreakvs;
     logic         ebreakvu;
     logic         ebreakm;

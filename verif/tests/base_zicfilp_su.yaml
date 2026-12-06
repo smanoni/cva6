@@ -1,0 +1,25 @@
+# ------------------------------------------------------------------------------
+#   Copyright 2026 University of Bologna
+#
+#   Licensed under the Solderpad Hardware Licence, Version 2.0 (the "License");
+#   you may not use this file except in compliance with the License.
+#   SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0
+#   You may obtain a copy of the License at https://solderpad.org/licenses/
+# ------------------------------------------------------------------------------
+#   base_zicfilp_su.yaml
+#
+#   Landing pads in S-mode and U-mode, for the targets with RVZicfilp, RVS,
+#   RVU, TvalEn and 2 PMP entries with NAPOT.
+#     - zicfilp_su: S-mode and U-mode enables, delegation, SRET and MRET,
+#       priority of an instruction access fault.
+# ------------------------------------------------------------------------------
+
+zicfilp_test_config: &zicfilp_test_config
+  path_var: TESTS_PATH
+  gcc_opts: "-static -mcmodel=medany -fvisibility=hidden -nostdlib -nostartfiles -I<path_var>/custom/env"
+
+testlist:
+  - test: zicfilp_su
+    iterations: 1
+    <<: *zicfilp_test_config
+    asm_tests: <path_var>/custom/zicfilp/zicfilp_su.S

@@ -1,0 +1,28 @@
+# ------------------------------------------------------------------------------
+#   Copyright 2026 University of Bologna
+#
+#   Licensed under the Solderpad Hardware Licence, Version 2.0 (the "License");
+#   you may not use this file except in compliance with the License.
+#   SPDX-License-Identifier: Apache-2.0 WITH SHL-2.0
+#   You may obtain a copy of the License at https://solderpad.org/licenses/
+# ------------------------------------------------------------------------------
+#   base_zicfilp_h.yaml
+#
+#   Landing pads in the virtualized modes, for the targets with RVZicfilp,
+#   RVH and TvalEn.
+#     - zicfilp_h: VS-mode and VU-mode enables, delegation to VS-mode and
+#       to HS-mode, SRET and MRET to VS-mode. The scoreboard does not
+#       follow traps delegated to VS-mode (hedeleg): its trap checks are
+#       disabled, the test checks the traps itself.
+# ------------------------------------------------------------------------------
+
+zicfilp_test_config: &zicfilp_test_config
+  path_var: TESTS_PATH
+  gcc_opts: "-static -mcmodel=medany -fvisibility=hidden -nostdlib -nostartfiles -I<path_var>/custom/env"
+
+testlist:
+  - test: zicfilp_h
+    iterations: 1
+    <<: *zicfilp_test_config
+    run_opts: "+DISABLE_ALL_CSR_CHECKS"
+    asm_tests: <path_var>/custom/zicfilp/zicfilp_h.S
